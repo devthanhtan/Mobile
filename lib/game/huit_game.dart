@@ -35,6 +35,8 @@ class HuitDeadlineGame extends FlameGame
   final PlayerClassInfo selectedClass;
   final StageInfo selectedStage;
   final double survivalDurationSeconds;
+  // [TẠM THỜI] Hỗ trợ test Boss nhanh: bật true để vào thẳng pha Boss không cần chờ 5 phút
+  final bool quickBossTest;
   final math.Random _rng = math.Random();
 
   int score = 0;
@@ -129,6 +131,7 @@ class HuitDeadlineGame extends FlameGame
     required this.selectedClass,
     StageInfo? selectedStage,
     this.survivalDurationSeconds = GameConstants.survivalDurationSeconds,
+    this.quickBossTest = false,
   }) : selectedStage = selectedStage ?? StageInfo.defaultStage;
 
   // --- Sprite Cache Getters ---
@@ -147,8 +150,9 @@ class HuitDeadlineGame extends FlameGame
   FutureOr<void> onLoad() async {
     await super.onLoad();
 
-    // Đặt tâm camera vào giữa đấu trường ngay lập tức trước mọi lệnh async
+    // Đặt tâm camera & mức zoom responsive ngay lập tức trước mọi lệnh async
     camera.viewfinder.anchor = Anchor.center;
+    _updateCameraZoom();
     _cameraTarget.setValues(
       GameConstants.arenaWidth * 0.5,
       GameConstants.arenaHeight * 0.5,
@@ -188,12 +192,14 @@ class HuitDeadlineGame extends FlameGame
   @override
   void onMount() {
     super.onMount();
+    _updateCameraZoom();
     _syncCameraToPlayer(0.0);
   }
 
   @override
   void onGameResize(Vector2 size) {
     super.onGameResize(size);
+    _updateCameraZoom();
     _syncCameraToPlayer(0.0);
   }
 
@@ -239,11 +245,40 @@ class HuitDeadlineGame extends FlameGame
     world.add(playerComp);
 
     camera.viewfinder.anchor = Anchor.center;
+    _updateCameraZoom();
     _syncCameraToPlayer(0.0);
+
+    // [TẠM THỜI] Hỗ trợ test Boss nhanh: bỏ qua 5 phút sinh tồn, gọi Boss sau ~0.6 giây
+    if (quickBossTest) {
+      _transitionToBossPhase(introDelay: 0.6);
+    }
   }
 
-  /// Đồng bộ camera bám đúng vị trí nhân vật (dùng setter camera.viewfinder.position = _cameraTarget
-  /// để Flame cập nhật ma trận Viewfinder ngay cả khi nhân vật đang mount).
+  /// Tính mức zoom camera tự động theo chiều cao màn hình chuẩn (~400dp)
+  /// để mọi điện thoại ngang đều thấy nhân vật và căn phòng cân đối kiểu Soul Knight,
+  /// đồng thời không bao giờ để vùng nhìn lớn hơn kích thước bản đồ.
+  void _updateCameraZoom() {
+    if (size.x <= 0 || size.y <= 0) {
+      camera.viewfinder.zoom = GameConstants.baseCameraZoom;
+      return;
+    }
+    final heightScaleZoom =
+        (size.y / GameConstants.referenceViewportHeight) *
+        GameConstants.baseCameraZoom;
+    final clampedZoom = heightScaleZoom.clamp(
+      GameConstants.minCameraZoom,
+      GameConstants.maxCameraZoom,
+    );
+    // Đảm bảo khung nhìn luôn nằm gọn trong bản đồ 1280x1280, không lộ viền đen 2 bên
+    final minCoverZoom = math.max(
+      size.x / GameConstants.arenaWidth,
+      size.y / GameConstants.arenaHeight,
+    );
+    camera.viewfinder.zoom = math.max(clampedZoom, minCoverZoom);
+  }
+
+  /// Đồng bộ camera bám sát nhân vật và kẹp trong biên đấu trường để không lộ khoảng đen ngoài tường.
+  /// Vẫn dùng setter `camera.viewfinder.position = _cameraTarget` (không tạo Vector2 mới mỗi frame).
   void _syncCameraToPlayer(double dt) {
     camera.viewfinder.anchor = Anchor.center;
     final activePlayer = _player;
@@ -254,6 +289,25 @@ class HuitDeadlineGame extends FlameGame
       _shakeTimer = math.max(0.0, _shakeTimer - dt);
       tx += (_rng.nextDouble() * 2 - 1) * _shakeIntensity;
       ty += (_rng.nextDouble() * 2 - 1) * _shakeIntensity;
+    }
+
+    // Kẹp tâm camera theo nửa kích thước khung nhìn thực tế (tính theo zoom hiện tại)
+    final zoom = camera.viewfinder.zoom > 0 ? camera.viewfinder.zoom : 1.0;
+    if (size.x > 0 && size.y > 0) {
+      final halfViewW = (size.x / zoom) * 0.5;
+      final halfViewH = (size.y / zoom) * 0.5;
+      final minCamX = math.min(halfViewW, GameConstants.arenaWidth * 0.5);
+      final maxCamX = math.max(
+        GameConstants.arenaWidth - halfViewW,
+        GameConstants.arenaWidth * 0.5,
+      );
+      final minCamY = math.min(halfViewH, GameConstants.arenaHeight * 0.5);
+      final maxCamY = math.max(
+        GameConstants.arenaHeight - halfViewH,
+        GameConstants.arenaHeight * 0.5,
+      );
+      tx = tx.clamp(minCamX, maxCamX);
+      ty = ty.clamp(minCamY, maxCamY);
     }
 
     _cameraTarget.setValues(tx, ty);
@@ -486,8 +540,9 @@ class HuitDeadlineGame extends FlameGame
   }
 
   void _updateCameraCullBounds(double camX, double camY) {
-    final viewW = size.x > 0 ? size.x : 960.0;
-    final viewH = size.y > 0 ? size.y : 540.0;
+    final zoom = camera.viewfinder.zoom > 0 ? camera.viewfinder.zoom : 1.0;
+    final viewW = (size.x > 0 ? size.x : 960.0) / zoom;
+    final viewH = (size.y > 0 ? size.y : 540.0) / zoom;
     final halfW = viewW * 0.5 + GameConstants.cameraCullMargin;
     final halfH = viewH * 0.5 + GameConstants.cameraCullMargin;
     camLeft = camX - halfW;
@@ -590,7 +645,9 @@ class HuitDeadlineGame extends FlameGame
     final difficultyScale = 1.0 + progress * 0.65;
     final px = activePlayer.position.x;
     final py = activePlayer.position.y;
-    const margin = GameConstants.arenaPlayableMargin + 24.0;
+    // Giữ vị trí spawn quái hoàn toàn bên trong sàn chiến đấu (tránh spawn kẹt vào tường/bàn)
+    const margin =
+        GameConstants.arenaPlayableMargin + GameConstants.enemySize * 0.5;
     const maxX = GameConstants.arenaWidth - margin;
     const maxY = GameConstants.arenaHeight - margin;
 
@@ -599,17 +656,18 @@ class HuitDeadlineGame extends FlameGame
         break;
       }
 
+      // Spawn quanh viền khung nhìn camera (~320..450px) phù hợp phòng 1280x1280
       final angle = _rng.nextDouble() * math.pi * 2;
-      final distance = 390.0 + _rng.nextDouble() * 140.0;
+      final distance = 320.0 + _rng.nextDouble() * 130.0;
       double sx = (px + math.cos(angle) * distance).clamp(margin, maxX);
       double sy = (py + math.sin(angle) * distance).clamp(margin, maxY);
 
       final dx = sx - px;
       final dy = sy - py;
-      if (dx * dx + dy * dy < 220.0 * 220.0) {
+      if (dx * dx + dy * dy < 200.0 * 200.0) {
         final fallbackAngle = angle + math.pi;
-        sx = (px + math.cos(fallbackAngle) * 360.0).clamp(margin, maxX);
-        sy = (py + math.sin(fallbackAngle) * 360.0).clamp(margin, maxY);
+        sx = (px + math.cos(fallbackAngle) * 300.0).clamp(margin, maxX);
+        sy = (py + math.sin(fallbackAngle) * 300.0).clamp(margin, maxY);
       }
 
       final typeRoll = _rng.nextDouble();
@@ -632,7 +690,15 @@ class HuitDeadlineGame extends FlameGame
     }
   }
 
-  void _transitionToBossPhase() {
+  // [TẠM THỜI] Hỗ trợ test Boss nhanh: gọi Boss ngay lập tức khi đang ở pha sinh tồn 5 phút
+  void triggerQuickBossForTest() {
+    if (isGameOver || isVictory || isBossPhase) {
+      return;
+    }
+    _transitionToBossPhase(introDelay: 0.6);
+  }
+
+  void _transitionToBossPhase({double introDelay = 1.6}) {
     if (isBossPhase) {
       return;
     }
@@ -641,7 +707,7 @@ class HuitDeadlineGame extends FlameGame
     remainingSurvivalSecondsNotifier.value = 0.0;
     isBossPhaseNotifier.value = true;
     showBossWarningNotifier.value = true;
-    _bossIntroDelayTimer = 1.6;
+    _bossIntroDelayTimer = introDelay;
     triggerScreenShake(intensity: 6.0, duration: 0.4);
 
     for (int i = enemies.length - 1; i >= 0; i--) {
@@ -665,18 +731,21 @@ class HuitDeadlineGame extends FlameGame
     final activePlayer = _player;
     const centerX = GameConstants.arenaWidth * 0.5;
     const centerY = GameConstants.arenaHeight * 0.5;
+    const bossMargin =
+        GameConstants.arenaPlayableMargin + GameConstants.bossSize * 0.45;
+    const maxBossX = GameConstants.arenaWidth - bossMargin;
+    const maxBossY = GameConstants.arenaHeight - bossMargin;
     double bx = centerX;
     double by = centerY;
 
     if (activePlayer != null) {
       final dx = activePlayer.position.x - centerX;
       final dy = activePlayer.position.y - centerY;
-      if (dx * dx + dy * dy < 240.0 * 240.0) {
-        bx = (activePlayer.position.x + 280.0).clamp(
-          GameConstants.arenaPlayableMargin + 100.0,
-          GameConstants.arenaWidth - GameConstants.arenaPlayableMargin - 100.0,
-        );
-        by = activePlayer.position.y;
+      // Nếu người chơi đứng gần giữa phòng, đẩy vị trí spawn Boss sang phía rộng hơn để tránh đè lên người chơi
+      if (dx * dx + dy * dy < 220.0 * 220.0) {
+        final offsetX = activePlayer.position.x <= centerX ? 250.0 : -250.0;
+        bx = (activePlayer.position.x + offsetX).clamp(bossMargin, maxBossX);
+        by = activePlayer.position.y.clamp(bossMargin, maxBossY);
       }
     }
 

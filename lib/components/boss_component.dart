@@ -80,8 +80,12 @@ class BossComponent extends PositionComponent
          anchor: Anchor.center,
          priority: 12,
        ) {
-    _shadowSize.setValues(size.x * 0.82, 28.0);
-    _shadowPos.setValues((size.x - _shadowSize.x) * 0.5, size.y - 24.0);
+    // Bóng chân Boss tỉ lệ theo bossSize (rộng ~72%, cao ~14% thân Boss)
+    _shadowSize.setValues(size.x * 0.72, size.y * 0.14);
+    _shadowPos.setValues(
+      (size.x - _shadowSize.x) * 0.5,
+      size.y - _shadowSize.y * 0.9,
+    );
   }
 
   @override
@@ -239,8 +243,8 @@ class BossComponent extends PositionComponent
       );
     } else if (_state == _BossState.chargeTelegraph) {
       final end = Offset(
-        center.dx + _chargeDir.x * 320.0,
-        center.dy + _chargeDir.y * 320.0,
+        center.dx + _chargeDir.x * 260.0,
+        center.dy + _chargeDir.y * 260.0,
       );
       canvas.drawLine(center, end, _chargeTelegraphPaint);
     }

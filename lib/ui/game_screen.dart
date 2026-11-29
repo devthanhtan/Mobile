@@ -13,11 +13,14 @@ import 'widgets/game_controls.dart';
 class GameScreen extends StatefulWidget {
   final PlayerClassInfo selectedClass;
   final StageInfo? selectedStage;
+  // [TẠM THỜI] Hỗ trợ test Boss nhanh: bật true để vào thẳng pha Boss không cần chờ 5 phút
+  final bool quickBossTest;
 
   const GameScreen({
     super.key,
     required this.selectedClass,
     this.selectedStage,
+    this.quickBossTest = false,
   });
 
   @override
@@ -36,6 +39,7 @@ class _GameScreenState extends State<GameScreen> {
     _game = HuitDeadlineGame(
       selectedClass: widget.selectedClass,
       selectedStage: _stage,
+      quickBossTest: widget.quickBossTest,
     );
   }
 
@@ -60,6 +64,16 @@ class _GameScreenState extends State<GameScreen> {
       _game.paused = false;
       _game.resetGame();
     });
+  }
+
+  // [TẠM THỜI] Hỗ trợ test Boss nhanh: tắt tạm dừng và gọi Boss xuất hiện tức thì
+  void _triggerQuickBossFromPause() {
+    setState(() {
+      _isPaused = false;
+      _game.isPausedByUi = false;
+      _game.paused = false;
+    });
+    _game.triggerQuickBossForTest();
   }
 
   @override
@@ -136,7 +150,9 @@ class _GameScreenState extends State<GameScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            'HẾT 05:00 SINH TỒN — QUÁI THƯỜNG ĐÃ BIẾN MẤT!',
+                            widget.quickBossTest
+                                ? 'CHẾ ĐỘ TEST BOSS NHANH — CHUẨN BỊ CHIẾN ĐẤU!'
+                                : 'HẾT 05:00 SINH TỒN — QUÁI THƯỜNG ĐÃ BIẾN MẤT!',
                             style: GameConstants.hudTextStyle(
                               fontSize: GameConstants.hudBossWarningSubSize,
                               color: GameConstants.hudGoldColor,
@@ -261,6 +277,7 @@ class _GameScreenState extends State<GameScreen> {
 
   Widget _buildLeftPlayerStatsHud() {
     return Container(
+      key: const Key('hud_player_stats'),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: GameConstants.hudPixelBoxDecoration(
         color: GameConstants.hudSurfaceColor,
@@ -293,7 +310,7 @@ class _GameScreenState extends State<GameScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Thanh Máu + Khiên
+              // Hàng 1: Thanh Máu + Khiên
               ValueListenableBuilder<double>(
                 valueListenable: _game.playerHpNotifier,
                 builder: (context, hp, _) {
@@ -381,72 +398,10 @@ class _GameScreenState extends State<GameScreen> {
                 },
               ),
               const SizedBox(height: 4),
-              // Đồng hồ sinh tồn 05:00 + Xu + Quái hạ gục đặt gọn ngay trong ô thanh máu
+              // Hàng 2: Xu + Số quái hạ gục (đồng hồ 05:00 đã tách riêng ra cụm trên-giữa)
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  ValueListenableBuilder<bool>(
-                    valueListenable: _game.isBossPhaseNotifier,
-                    builder: (context, isBossPhase, _) {
-                      if (isBossPhase) {
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.warning_amber_rounded,
-                                color: GameConstants.hudDangerColor,
-                                size: 12,
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                'ĐẤU BOSS',
-                                style: GameConstants.hudTextStyle(
-                                  fontSize: GameConstants.hudStatFontSize,
-                                  color: GameConstants.hudDangerColor,
-                                  fontWeight: FontWeight.w900,
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }
-                      return ValueListenableBuilder<double>(
-                        valueListenable: _game.remainingSurvivalSecondsNotifier,
-                        builder: (context, remaining, _) {
-                          final isUrgent = remaining <= 30.0;
-                          return Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.timer_rounded,
-                                  color: isUrgent
-                                      ? GameConstants.hudDangerColor
-                                      : GameConstants.hudGoldColor,
-                                  size: 12,
-                                ),
-                                const SizedBox(width: 3),
-                                Text(
-                                  _formatDuration(remaining),
-                                  style: GameConstants.hudTextStyle(
-                                    fontSize: GameConstants.hudTimerFontSize,
-                                    color: isUrgent
-                                        ? GameConstants.hudDangerColor
-                                        : GameConstants.hudTextPrimaryColor,
-                                    fontWeight: FontWeight.w900,
-                                    tabularNumbers: true,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      );
-                    },
-                  ),
                   ValueListenableBuilder<int>(
                     valueListenable: _game.coinCountNotifier,
                     builder: (context, coins, _) => Row(
@@ -470,7 +425,7 @@ class _GameScreenState extends State<GameScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 10),
                   ValueListenableBuilder<int>(
                     valueListenable: _game.killCountNotifier,
                     builder: (context, kills, _) => Row(
@@ -503,13 +458,61 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
+  /// Cụm HUD trên-giữa căn thẳng mép trên với thanh máu người chơi:
+  /// - Pha sinh tồn: hiện hộp Đồng hồ đếm ngược 05:00 (`Key('hud_survival_timer')`).
+  /// - Pha Boss: đồng hồ biến mất, nhường nguyên vị trí cho Thanh máu Boss (`Key('hud_boss_hp_bar')`).
   Widget _buildCenterSurvivalOrBossHud() {
-    return Center(
+    return Align(
+      alignment: Alignment.topCenter,
+      heightFactor: 1.0,
       child: ValueListenableBuilder<bool>(
         valueListenable: _game.isBossPhaseNotifier,
         builder: (context, isBossPhase, _) {
-          if (!isBossPhase) {
-            return const SizedBox.shrink();
+          // Khi bật chế độ quickBossTest thì hiện luôn thanh máu Boss từ frame đầu, tránh chớp đồng hồ 05:00
+          if (!isBossPhase && !widget.quickBossTest) {
+            return ValueListenableBuilder<double>(
+              valueListenable: _game.remainingSurvivalSecondsNotifier,
+              builder: (context, remaining, _) {
+                final isUrgent = remaining <= 30.0;
+                return Container(
+                  key: const Key('hud_survival_timer'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: GameConstants.hudPixelBoxDecoration(
+                    color: GameConstants.hudSurfaceColor,
+                    borderColor: isUrgent
+                        ? GameConstants.hudDangerColor
+                        : GameConstants.hudGoldColor,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.timer_rounded,
+                        color: isUrgent
+                            ? GameConstants.hudDangerColor
+                            : GameConstants.hudGoldColor,
+                        size: 15,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        _formatDuration(remaining),
+                        style: GameConstants.hudTextStyle(
+                          fontSize: 13.5,
+                          color: isUrgent
+                              ? GameConstants.hudDangerColor
+                              : GameConstants.hudTextPrimaryColor,
+                          fontWeight: FontWeight.w900,
+                          tabularNumbers: true,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
           }
 
           return ValueListenableBuilder<double>(
@@ -518,11 +521,12 @@ class _GameScreenState extends State<GameScreen> {
               final maxHp = _game.bossMaxHpNotifier.value;
               final ratio = maxHp > 0 ? (bossHp / maxHp).clamp(0.0, 1.0) : 0.0;
               return Container(
+                key: const Key('hud_boss_hp_bar'),
                 constraints: const BoxConstraints(
                   maxWidth: GameConstants.hudBossBarMaxWidth,
                 ),
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
+                  horizontal: 8,
                   vertical: 6,
                 ),
                 decoration: GameConstants.hudPixelBoxDecoration(
@@ -535,7 +539,7 @@ class _GameScreenState extends State<GameScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Flexible(
+                        Expanded(
                           child: Text(
                             _stage.bossTitle,
                             maxLines: 1,
@@ -544,23 +548,30 @@ class _GameScreenState extends State<GameScreen> {
                               fontSize: GameConstants.hudBossTitleFontSize,
                               color: GameConstants.hudGoldColor,
                               fontWeight: FontWeight.w900,
-                              letterSpacing: 0.5,
+                              letterSpacing: 0.4,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${bossHp.ceil()}/${maxHp.toInt()}',
-                          style: GameConstants.hudTextStyle(
-                            fontSize: GameConstants.hudStatFontSize,
-                            color: GameConstants.hudTextPrimaryColor,
-                            fontWeight: FontWeight.w800,
-                            tabularNumbers: true,
+                        const SizedBox(width: 4),
+                        Flexible(
+                          flex: 0,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              '${bossHp.ceil()}/${maxHp.toInt()}',
+                              maxLines: 1,
+                              style: GameConstants.hudTextStyle(
+                                fontSize: GameConstants.hudStatFontSize,
+                                color: GameConstants.hudTextPrimaryColor,
+                                fontWeight: FontWeight.w800,
+                                tabularNumbers: true,
+                              ),
+                            ),
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 5),
                     Container(
                       decoration: BoxDecoration(
                         color: GameConstants.hudTrackBgColor,
@@ -604,21 +615,44 @@ class _GameScreenState extends State<GameScreen> {
           constraints: const BoxConstraints(
             maxWidth: GameConstants.hudStageChipMaxWidth,
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          padding: EdgeInsets.symmetric(
+            horizontal: widget.quickBossTest ? 7 : 10,
+            vertical: widget.quickBossTest ? 4 : 7,
+          ),
           decoration: GameConstants.hudPixelBoxDecoration(
             color: GameConstants.hudSurfaceColor,
-            borderColor: _stage.themeColor,
+            borderColor: widget.quickBossTest
+                ? GameConstants.hudDangerColor
+                : _stage.themeColor,
           ),
-          child: Text(
-            'Màn ${_stage.stageCode}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: GameConstants.hudTextStyle(
-              fontSize: GameConstants.hudStageFontSize,
-              color: GameConstants.hudTextPrimaryColor,
-              fontWeight: FontWeight.w900,
-              tabularNumbers: true,
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Màn ${_stage.stageCode}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GameConstants.hudTextStyle(
+                  fontSize: GameConstants.hudStageFontSize,
+                  color: GameConstants.hudTextPrimaryColor,
+                  fontWeight: FontWeight.w900,
+                  tabularNumbers: true,
+                ),
+              ),
+              // [TẠM THỜI] Hỗ trợ test Boss nhanh: nhãn nhỏ trên chip Màn chơi
+              if (widget.quickBossTest)
+                Text(
+                  'TEST BOSS',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GameConstants.hudTextStyle(
+                    fontSize: 8.0,
+                    color: GameConstants.hudGoldColor,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+            ],
           ),
         ),
         const SizedBox(width: 8),
@@ -787,6 +821,46 @@ class _GameScreenState extends State<GameScreen> {
                 ),
               ],
             ),
+            // [TẠM THỜI] Hỗ trợ test Boss nhanh: nút gọi Boss ngay khi đang Tạm dừng ở pha sinh tồn
+            if (!isWin && !isLose && !_game.isBossPhase) ...[
+              const SizedBox(height: GameConstants.hudButtonGap),
+              SizedBox(
+                width: double.infinity,
+                height: GameConstants.hudModalButtonHeight,
+                child: ElevatedButton.icon(
+                  key: const Key('pause_quick_boss_button'),
+                  onPressed: _triggerQuickBossFromPause,
+                  icon: const Icon(
+                    Icons.warning_amber_rounded,
+                    size: 18,
+                    color: GameConstants.hudGoldColor,
+                  ),
+                  label: Text(
+                    '[TẠM] GỌI BOSS NGAY',
+                    style: GameConstants.hudTextStyle(
+                      fontSize: GameConstants.hudModalBodySize,
+                      color: GameConstants.hudGoldColor,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: GameConstants.pixelDeepCrimson,
+                    foregroundColor: GameConstants.hudGoldColor,
+                    elevation: 0,
+                    side: const BorderSide(
+                      color: GameConstants.hudGoldColor,
+                      width: GameConstants.hudBorderWidth,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(
+                        GameConstants.hudCornerRadius,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

@@ -10,23 +10,23 @@ class GameConstants {
   /// Sprite nguồn Boss chuẩn 96x96 px (theo docs/art/style_guide.md)
   static const double bossSourceSpriteSize = 96.0;
 
-  /// Kích thước hiển thị người chơi trong game (48x48)
-  static const double playerSize = 48.0;
+  /// Kích thước hiển thị người chơi trong game (60x60 — hài hòa với bàn ghế & gạch sàn bản đồ)
+  static const double playerSize = 60.0;
 
-  /// Kích thước hiển thị quái thường trong game (48x48)
-  static const double enemySize = 48.0;
+  /// Kích thước hiển thị quái thường trong game (56x56; quái Quiz to hơn +8px = 64x64)
+  static const double enemySize = 56.0;
 
-  /// Kích thước hiển thị Boss gây áp lực lớn (~4x người chơi)
-  static const double bossSize = 188.0;
+  /// Kích thước hiển thị Boss (192x192 = đúng 2x sprite nguồn 96x96, ~3.2x người chơi)
+  static const double bossSize = 192.0;
 
-  /// Kích thước vật phẩm rơi (32x32)
-  static const double itemSize = 32.0;
+  /// Kích thước vật phẩm rơi (36x36 — dễ nhìn trên nền phòng chiến đấu)
+  static const double itemSize = 36.0;
 
-  /// Kích thước vũ khí (30x30)
-  static const double weaponSize = 30.0;
+  /// Kích thước vũ khí cầm tay (36x36 — cân đối với nhân vật 60x60)
+  static const double weaponSize = 36.0;
 
-  /// Kích thước đạn người chơi (16x16)
-  static const double bulletSize = 16.0;
+  /// Kích thước đạn người chơi (18x18)
+  static const double bulletSize = 18.0;
 
   /// Tỷ lệ hitbox so với kích thước sprite (60% để va chạm công bằng)
   static const double hitboxRatio = 0.6;
@@ -34,12 +34,20 @@ class GameConstants {
   /// Tỷ lệ hitbox Boss (72% để vừa dễ né vừa dễ bắn trúng thân Boss lớn)
   static const double bossHitboxRatio = 0.72;
 
-  // --- Arena & Combat Constants ---
-  /// Kích thước bản đồ đấu trường (px)
-  static const double arenaWidth = 1600.0;
-  static const double arenaHeight = 1600.0;
+  // --- Arena & Camera Scale Constants ---
+  /// Kích thước bản đồ đấu trường (1280x1280 = 1.25x ảnh gốc 1024x1024, khớp tỉ lệ đồ nội thất)
+  static const double arenaWidth = 1280.0;
+  static const double arenaHeight = 1280.0;
   static const double arenaTileSize = 64.0;
-  static const double arenaPlayableMargin = 96.0;
+
+  /// Lề tường/đồ đạc không đi qua (168px ≈ 13.1% bản đồ — khớp tường gạch, tủ sách, vạch vàng Lab & quầy Căng-tin)
+  static const double arenaPlayableMargin = 168.0;
+
+  /// Thông số zoom camera tự động theo chiều cao màn hình chuẩn (~400dp kiểu Soul Knight)
+  static const double referenceViewportHeight = 400.0;
+  static const double baseCameraZoom = 1.12;
+  static const double minCameraZoom = 0.92;
+  static const double maxCameraZoom = 1.85;
 
   /// Thông số thời gian sinh tồn 5 phút (300 giây) trước khi Boss xuất hiện
   static const double survivalDurationSeconds = 300.0;

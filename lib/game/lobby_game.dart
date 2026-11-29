@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flame/components.dart';
 import 'package:flame/events.dart';
 import 'package:flame/game.dart';
@@ -12,10 +13,13 @@ import '../services/audio_settings_service.dart';
 /// Mục tiêu tương tác gần người chơi trong sảnh chờ
 class LobbyInteractionTarget {
   final bool isPortal;
+  // [TẠM THỜI] Khu vực test Boss nhanh
+  final bool isBossTest;
   final PlayerClassInfo? hero;
 
   const LobbyInteractionTarget._({
     this.isPortal = false,
+    this.isBossTest = false,
     this.hero,
   });
 
@@ -23,10 +27,30 @@ class LobbyInteractionTarget {
   static const LobbyInteractionTarget portal = LobbyInteractionTarget._(
     isPortal: true,
   );
+  // [TẠM THỜI] Khu vực test Boss nhanh
+  static const LobbyInteractionTarget bossTest = LobbyInteractionTarget._(
+    isBossTest: true,
+  );
   factory LobbyInteractionTarget.hero(PlayerClassInfo hero) =>
       LobbyInteractionTarget._(hero: hero);
 
-  bool get hasTarget => isPortal || hero != null;
+  bool get hasTarget => isPortal || isBossTest || hero != null;
+}
+
+/// Trạng thái hoạt ảnh đơn giản của nhân vật trong phòng chờ
+enum _LobbyAnimState { idle, walk, dash }
+
+/// Bộ hoạt ảnh (đứng yên, đi bộ, lướt) cắt từ sprite sheet của nhân vật trong sảnh
+class _LobbyCharacterAnimations {
+  final SpriteAnimation idle;
+  final SpriteAnimation walk;
+  final SpriteAnimation dash;
+
+  const _LobbyCharacterAnimations({
+    required this.idle,
+    required this.walk,
+    required this.dash,
+  });
 }
 
 /// Nền phòng chờ HUIT Safe Room (1280 x 690)
@@ -34,6 +58,7 @@ class _LobbyBackgroundComponent extends PositionComponent
     with HasGameReference<LobbyGame> {
   Sprite? _bgSprite;
   final Paint _paint = Paint()..filterQuality = FilterQuality.none;
+  final Paint _fallbackPaint = Paint()..color = GameConstants.cardColor;
 
   _LobbyBackgroundComponent()
     : super(
@@ -54,21 +79,70 @@ class _LobbyBackgroundComponent extends PositionComponent
     if (sprite != null) {
       sprite.render(canvas, size: size, overridePaint: _paint);
     } else {
-      canvas.drawRect(size.toRect(), Paint()..color = GameConstants.cardColor);
+      canvas.drawRect(size.toRect(), _fallbackPaint);
     }
   }
 }
 
-/// Cổng dịch chuyển trên cùng chính giữa phòng chờ để mở bản đồ chọn màn (1-1, 1-2, 1-3...)
+/// Cổng dịch chuyển trên cùng chính giữa phòng chờ để mở bản đồ chọn màn (1-1 -> 1-4)
 class _PortalGateComponent extends PositionComponent {
   double _time = 0;
+  bool isHighlighted = false;
+
+  // Tạo sẵn các Paint và TextPainter để không cấp phát lại mỗi frame trong render()
+  final Paint _shadowPaint = Paint()
+    ..color = GameConstants.pixelShadowBlack.withValues(alpha: 0.45);
+  final Paint _outerGlowPaint = Paint();
+  final Paint _innerGlowPaint = Paint();
+  final Paint _outerBorderPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.6;
+  final Paint _innerBorderPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.6;
+  final Paint _sparkPaint = Paint();
+  final Paint _plaqueBgPaint = Paint()..color = GameConstants.hudSurfaceColor;
+  final Paint _plaqueShadowPaint = Paint()
+    ..color = GameConstants.pixelShadowBlack;
+  final Paint _plaqueBorderPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.0;
+
+  late final TextPainter _idleLabel;
+  late final TextPainter _activeLabel;
 
   _PortalGateComponent({required super.position})
     : super(
-        size: Vector2(120, 70),
+        size: Vector2(152, 82),
         anchor: Anchor.center,
-        priority: 4,
-      );
+        priority: 40,
+      ) {
+    _idleLabel = TextPainter(
+      text: TextSpan(
+        text: 'CỔNG VÀO MÀN',
+        style: GameConstants.hudTextStyle(
+          fontSize: 11.5,
+          color: GameConstants.pixelCyan,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.6,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    _activeLabel = TextPainter(
+      text: TextSpan(
+        text: '★ VÀO CỔNG 1-1 → 1-4 ★',
+        style: GameConstants.hudTextStyle(
+          fontSize: 11.5,
+          color: GameConstants.pixelGold,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.5,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+  }
 
   @override
   void update(double dt) {
@@ -78,46 +152,272 @@ class _PortalGateComponent extends PositionComponent {
 
   @override
   void render(Canvas canvas) {
-    final center = Offset(size.x / 2, size.y / 2);
-    final pulse = 1.0 + math.sin(_time * 4.0) * 0.08;
+    final center = Offset(size.x / 2, size.y / 2 + 8);
+    final pulse = 1.0 + math.sin(_time * 4.2) * (isHighlighted ? 0.09 : 0.06);
+    final outerW = (isHighlighted ? 114.0 : 102.0) * pulse;
+    final outerH = (isHighlighted ? 52.0 : 46.0) * pulse;
 
-    // Vòng phát sáng dưới chân cổng
+    // 1. Bóng nền và vòng sáng năng lượng dưới chân cổng
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(center.dx, center.dy + 4),
+        width: outerW + 10,
+        height: outerH + 8,
+      ),
+      _shadowPaint,
+    );
+
+    _outerGlowPaint.color = GameConstants.pixelCyan.withValues(
+      alpha: isHighlighted ? 0.34 : 0.20,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: center, width: outerW, height: outerH),
+      _outerGlowPaint,
+    );
+
+    _innerGlowPaint.color =
+        (isHighlighted ? GameConstants.pixelGold : GameConstants.pixelWhite)
+            .withValues(alpha: isHighlighted ? 0.28 : 0.16);
     canvas.drawOval(
       Rect.fromCenter(
         center: center,
-        width: 86 * pulse,
-        height: 44 * pulse,
+        width: outerW * 0.62,
+        height: outerH * 0.58,
       ),
-      Paint()..color = const Color(0xFF00E5FF).withValues(alpha: 0.24),
+      _innerGlowPaint,
+    );
+
+    // 2. Viền 2 lớp sắc nét kiểu pixel
+    _outerBorderPaint.color = isHighlighted
+        ? GameConstants.pixelGold
+        : GameConstants.pixelCyan.withValues(alpha: 0.92);
+    canvas.drawOval(
+      Rect.fromCenter(center: center, width: outerW, height: outerH),
+      _outerBorderPaint,
+    );
+
+    _innerBorderPaint.color = GameConstants.pixelWhite.withValues(
+      alpha: isHighlighted ? 0.85 : 0.55,
     );
     canvas.drawOval(
       Rect.fromCenter(
         center: center,
-        width: 86 * pulse,
-        height: 44 * pulse,
+        width: outerW * 0.68,
+        height: outerH * 0.64,
       ),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.6
-        ..color = const Color(0xFF64FFDA).withValues(alpha: 0.9),
+      _innerBorderPaint,
     );
 
-    // Nhãn chỉ dẫn cổng
-    final textPainter = TextPainter(
-      text: const TextSpan(
-        text: 'CỔNG VÀO MÀN',
-        style: TextStyle(
-          color: Color(0xFF80FFE8),
-          fontSize: 12,
+    // 3. 4 hạt pixel vuông xoay quanh viền cổng cho sinh động
+    for (int i = 0; i < 4; i++) {
+      final angle = _time * 1.8 + (i * math.pi / 2);
+      final sx = center.dx + math.cos(angle) * (outerW * 0.50);
+      final sy = center.dy + math.sin(angle) * (outerH * 0.50);
+      _sparkPaint.color = i.isEven
+          ? GameConstants.pixelCyan
+          : GameConstants.pixelGold;
+      canvas.drawRect(Rect.fromCenter(center: Offset(sx, sy), width: 5, height: 5), _sparkPaint);
+    }
+
+    // 4. Bảng tên cổng khung pixel nổi bật ở phía trên
+    final tp = isHighlighted ? _activeLabel : _idleLabel;
+    final bobY = isHighlighted ? math.sin(_time * 6.0) * 2.5 : 0.0;
+    final plaqueW = tp.width + 18;
+    final plaqueH = tp.height + 10;
+    final plaqueRect = Rect.fromCenter(
+      center: Offset(center.dx, -8 + bobY),
+      width: plaqueW,
+      height: plaqueH,
+    );
+    final plaqueRRect = RRect.fromRectAndRadius(
+      plaqueRect,
+      const Radius.circular(GameConstants.hudCornerRadius),
+    );
+
+    // Bóng cứng pixel lệch (2, 2)
+    canvas.drawRRect(plaqueRRect.shift(const Offset(2, 2)), _plaqueShadowPaint);
+    canvas.drawRRect(plaqueRRect, _plaqueBgPaint);
+    _plaqueBorderPaint.color = isHighlighted
+        ? GameConstants.pixelGold
+        : GameConstants.pixelCyan;
+    canvas.drawRRect(plaqueRRect, _plaqueBorderPaint);
+
+    tp.paint(
+      canvas,
+      Offset(
+        plaqueRect.left + (plaqueW - tp.width) / 2,
+        plaqueRect.top + (plaqueH - tp.height) / 2,
+      ),
+    );
+  }
+}
+
+// [TẠM THỜI] Khu vực test Boss nhanh ngay trong Sảnh chờ để đấu thử 4 Boss (1-1..1-4)
+class _BossTestPortalComponent extends PositionComponent {
+  double _time = 0;
+  bool isHighlighted = false;
+
+  final Paint _shadowPaint = Paint()
+    ..color = GameConstants.pixelShadowBlack.withValues(alpha: 0.45);
+  final Paint _outerGlowPaint = Paint();
+  final Paint _innerGlowPaint = Paint();
+  final Paint _outerBorderPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.6;
+  final Paint _innerBorderPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.6;
+  final Paint _sparkPaint = Paint();
+  final Paint _plaqueBgPaint = Paint()..color = GameConstants.hudBossPanelBgColor;
+  final Paint _plaqueShadowPaint = Paint()
+    ..color = GameConstants.pixelShadowBlack;
+  final Paint _plaqueBorderPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.0;
+
+  late final TextPainter _idleLabel;
+  late final TextPainter _activeLabel;
+
+  _BossTestPortalComponent({required Vector2 position})
+    : super(
+        position: position,
+        size: Vector2(128, 76),
+        anchor: Anchor.center,
+        priority: 45,
+      ) {
+    _idleLabel = TextPainter(
+      text: TextSpan(
+        text: 'TEST BOSS',
+        style: GameConstants.hudTextStyle(
+          fontSize: 11.0,
+          color: GameConstants.pixelGold,
           fontWeight: FontWeight.w900,
-          shadows: [Shadow(color: Colors.black, blurRadius: 4)],
+          letterSpacing: 0.6,
         ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    textPainter.paint(
+
+    _activeLabel = TextPainter(
+      text: TextSpan(
+        text: '★ CHỌN 4 BOSS ★',
+        style: GameConstants.hudTextStyle(
+          fontSize: 11.0,
+          color: GameConstants.pixelGold,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.5,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+  }
+
+  @override
+  void update(double dt) {
+    super.update(dt);
+    _time += dt;
+  }
+
+  @override
+  void render(Canvas canvas) {
+    final center = Offset(size.x / 2, size.y / 2 + 6);
+    final pulse = 1.0 + math.sin(_time * 4.8) * (isHighlighted ? 0.10 : 0.06);
+    final outerW = (isHighlighted ? 96.0 : 86.0) * pulse;
+    final outerH = (isHighlighted ? 44.0 : 38.0) * pulse;
+
+    // 1. Vòng bóng và luồng năng lượng đỏ-vàng đặc trưng khu vực Boss
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(center.dx, center.dy + 4),
+        width: outerW + 10,
+        height: outerH + 8,
+      ),
+      _shadowPaint,
+    );
+
+    _outerGlowPaint.color = GameConstants.pixelDangerRed.withValues(
+      alpha: isHighlighted ? 0.36 : 0.22,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: center, width: outerW, height: outerH),
+      _outerGlowPaint,
+    );
+
+    _innerGlowPaint.color = GameConstants.pixelGold.withValues(
+      alpha: isHighlighted ? 0.30 : 0.18,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: center,
+        width: outerW * 0.60,
+        height: outerH * 0.56,
+      ),
+      _innerGlowPaint,
+    );
+
+    // 2. Viền 2 lớp đỏ-vàng sắc nét kiểu pixel
+    _outerBorderPaint.color = isHighlighted
+        ? GameConstants.pixelGold
+        : GameConstants.pixelDangerRed;
+    canvas.drawOval(
+      Rect.fromCenter(center: center, width: outerW, height: outerH),
+      _outerBorderPaint,
+    );
+
+    _innerBorderPaint.color = GameConstants.pixelGold.withValues(
+      alpha: isHighlighted ? 0.92 : 0.65,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: center,
+        width: outerW * 0.66,
+        height: outerH * 0.62,
+      ),
+      _innerBorderPaint,
+    );
+
+    // 3. 4 tia hạt vuông đỏ/vàng xoay quanh vòng cổng Test Boss
+    for (int i = 0; i < 4; i++) {
+      final angle = -_time * 2.1 + (i * math.pi / 2);
+      final sx = center.dx + math.cos(angle) * (outerW * 0.50);
+      final sy = center.dy + math.sin(angle) * (outerH * 0.50);
+      _sparkPaint.color = i.isEven
+          ? GameConstants.pixelDangerRed
+          : GameConstants.pixelGold;
+      canvas.drawRect(
+        Rect.fromCenter(center: Offset(sx, sy), width: 5, height: 5),
+        _sparkPaint,
+      );
+    }
+
+    // 4. Biển hiệu TEST BOSS khung pixel phía trên vòng cổng
+    final tp = isHighlighted ? _activeLabel : _idleLabel;
+    final bobY = isHighlighted ? math.sin(_time * 6.0) * 2.5 : 0.0;
+    final plaqueW = tp.width + 16;
+    final plaqueH = tp.height + 9;
+    final plaqueRect = Rect.fromCenter(
+      center: Offset(center.dx, -8 + bobY),
+      width: plaqueW,
+      height: plaqueH,
+    );
+    final plaqueRRect = RRect.fromRectAndRadius(
+      plaqueRect,
+      const Radius.circular(GameConstants.hudCornerRadius),
+    );
+
+    canvas.drawRRect(plaqueRRect.shift(const Offset(2, 2)), _plaqueShadowPaint);
+    canvas.drawRRect(plaqueRRect, _plaqueBgPaint);
+    _plaqueBorderPaint.color = isHighlighted
+        ? GameConstants.pixelGold
+        : GameConstants.pixelDangerRed;
+    canvas.drawRRect(plaqueRRect, _plaqueBorderPaint);
+
+    tp.paint(
       canvas,
-      Offset(center.dx - textPainter.width / 2, -16),
+      Offset(
+        plaqueRect.left + (plaqueW - tp.width) / 2,
+        plaqueRect.top + (plaqueH - tp.height) / 2,
+      ),
     );
   }
 }
@@ -126,31 +426,78 @@ class _PortalGateComponent extends PositionComponent {
 class _HeroSpotComponent extends PositionComponent
     with HasGameReference<LobbyGame> {
   final PlayerClassInfo heroInfo;
-  SpriteComponent? _spriteComponent;
+  SpriteAnimationComponent? _animComponent;
   double _time = 0;
   bool isHighlighted = false;
 
+  // Cache Paint và TextPainter để giảm tải vẽ mỗi khung hình
+  final Paint _padShadowPaint = Paint()
+    ..color = GameConstants.pixelShadowBlack.withValues(alpha: 0.42);
+  final Paint _padFillPaint = Paint();
+  final Paint _padBorderPaint = Paint()..style = PaintingStyle.stroke;
+  final Paint _innerRingPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.5;
+  final Paint _dotPaint = Paint();
+  final Paint _feetShadowPaint = Paint()
+    ..color = GameConstants.pixelShadowBlack.withValues(alpha: 0.36);
+  final Paint _labelBgPaint = Paint()..color = GameConstants.hudSurfaceColor;
+  final Paint _labelShadowPaint = Paint()
+    ..color = GameConstants.pixelShadowBlack;
+  final Paint _labelBorderPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.8;
+
+  late final TextPainter _normalLabel;
+  late final TextPainter _highlightLabel;
+
   _HeroSpotComponent({
     required this.heroInfo,
-    required super.position,
+    required Vector2 position,
   }) : super(
-         size: Vector2.all(52),
+         position: position,
+         size: Vector2.all(LobbyGame.lobbyCharacterSize),
          anchor: Anchor.center,
-         priority: 8,
-       );
+         priority: position.y.round(),
+       ) {
+    _normalLabel = TextPainter(
+      text: TextSpan(
+        text: heroInfo.name,
+        style: GameConstants.hudTextStyle(
+          fontSize: 10.5,
+          color: GameConstants.pixelWhite,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    _highlightLabel = TextPainter(
+      text: TextSpan(
+        text: '▼ ĐỔI: ${heroInfo.name}',
+        style: GameConstants.hudTextStyle(
+          fontSize: 11.0,
+          color: heroInfo.themeColor,
+          fontWeight: FontWeight.w900,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+  }
 
   @override
   FutureOr<void> onLoad() async {
     await super.onLoad();
-    final image = await game.images.load(heroInfo.flameSpritePath);
-    _spriteComponent = SpriteComponent(
-      sprite: Sprite(image),
-      size: Vector2.all(GameConstants.playerSize),
+    final anims = await game._getOrLoadHeroAnimations(heroInfo);
+    // Dùng .clone() để mỗi đồng đội có tiến độ nhịp thở idle độc lập
+    _animComponent = SpriteAnimationComponent(
+      animation: anims.idle.clone(),
+      size: Vector2.all(LobbyGame.lobbyCharacterSize),
       anchor: Anchor.center,
       position: size / 2,
       paint: Paint()..filterQuality = FilterQuality.none,
     );
-    add(_spriteComponent!);
+    add(_animComponent!);
   }
 
   @override
@@ -158,10 +505,11 @@ class _HeroSpotComponent extends PositionComponent
     super.update(dt);
     _time += dt;
     final isCurrentlyPlayed = game.selectedClass.type == heroInfo.type;
-    if (_spriteComponent != null) {
-      // Ẩn sprite ở bục nếu người chơi đang điều khiển chính nhân vật đó
-      _spriteComponent!.opacity = isCurrentlyPlayed ? 0.0 : 1.0;
-      _spriteComponent!.position.y = (size.y / 2) + math.sin(_time * 3.0) * 2.0;
+    if (_animComponent != null) {
+      // Ẩn đồng đội ở bục nếu người chơi đang điều khiển chính nhân vật đó
+      _animComponent!.opacity = isCurrentlyPlayed ? 0.0 : 1.0;
+      _animComponent!.position.y =
+          (size.y / 2) + math.sin(_time * 2.8) * 1.5;
     }
   }
 
@@ -169,62 +517,156 @@ class _HeroSpotComponent extends PositionComponent
   void render(Canvas canvas) {
     final isCurrentlyPlayed = game.selectedClass.type == heroInfo.type;
     final center = Offset(size.x / 2, size.y / 2);
+    final padCenter = Offset(center.dx, size.y - 8);
+    final pulse = isHighlighted ? (1.0 + math.sin(_time * 5.5) * 0.06) : 1.0;
+    final padW = 64.0 * pulse;
+    final padH = 26.0 * pulse;
 
-    // Vòng tròn vị trí trên sàn
-    canvas.drawCircle(
-      Offset(center.dx, center.dy + 12),
-      26,
-      Paint()
-        ..color = isHighlighted
-            ? heroInfo.themeColor.withValues(alpha: 0.35)
-            : Colors.black.withValues(alpha: 0.30),
-    );
-    canvas.drawCircle(
-      Offset(center.dx, center.dy + 12),
-      26,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = isHighlighted ? 2.6 : 1.5
-        ..color = isCurrentlyPlayed
-            ? Colors.white24
-            : heroInfo.themeColor.withValues(alpha: isHighlighted ? 0.95 : 0.6),
+    // 1. Bục đứng dạng vòng sáng pixel trên sàn
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(padCenter.dx, padCenter.dy + 3),
+        width: padW + 6,
+        height: padH + 4,
+      ),
+      _padShadowPaint,
     );
 
+    if (isCurrentlyPlayed) {
+      // Nếu đang chọn nhân vật này thì giữ bục tối nhẹ để biết vị trí cũ của họ
+      _padFillPaint.color = GameConstants.pixelPanelDark.withValues(
+        alpha: 0.45,
+      );
+      _padBorderPaint
+        ..strokeWidth = 1.5
+        ..color = GameConstants.pixelPanelBorder.withValues(alpha: 0.55);
+    } else if (isHighlighted) {
+      _padFillPaint.color = heroInfo.themeColor.withValues(alpha: 0.28);
+      _padBorderPaint
+        ..strokeWidth = 2.6
+        ..color = heroInfo.themeColor;
+    } else {
+      _padFillPaint.color = GameConstants.pixelPanelDark.withValues(
+        alpha: 0.72,
+      );
+      _padBorderPaint
+        ..strokeWidth = 1.8
+        ..color = heroInfo.themeColor.withValues(alpha: 0.72);
+    }
+
+    final padRect = Rect.fromCenter(
+      center: padCenter,
+      width: padW,
+      height: padH,
+    );
+    canvas.drawOval(padRect, _padFillPaint);
+    canvas.drawOval(padRect, _padBorderPaint);
+
+    // Vòng sáng pixel bên trong & 4 chấm góc khi đứng gần đồng đội
     if (!isCurrentlyPlayed) {
-      final labelText = isHighlighted
-          ? 'ĐỔI: ${heroInfo.name}'
-          : heroInfo.name;
-      final tp = TextPainter(
-        text: TextSpan(
-          text: labelText,
-          style: TextStyle(
-            color: isHighlighted ? heroInfo.themeColor : Colors.white70,
-            fontSize: isHighlighted ? 11.5 : 10,
-            fontWeight: FontWeight.w800,
-            shadows: const [Shadow(color: Colors.black, blurRadius: 4)],
-          ),
+      _innerRingPaint.color = heroInfo.themeColor.withValues(
+        alpha: isHighlighted ? 0.85 : 0.35,
+      );
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: padCenter,
+          width: padW * 0.72,
+          height: padH * 0.66,
         ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, Offset(center.dx - tp.width / 2, -14));
+        _innerRingPaint,
+      );
+
+      // Bóng đổ dưới chân đồng đội
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(center.dx, size.y - 7),
+          width: size.x * 0.58,
+          height: 11,
+        ),
+        _feetShadowPaint,
+      );
+
+      if (isHighlighted) {
+        _dotPaint.color = GameConstants.pixelWhite;
+        final rx = padW * 0.50;
+        final ry = padH * 0.50;
+        canvas.drawRect(
+          Rect.fromCenter(center: Offset(padCenter.dx - rx, padCenter.dy), width: 4, height: 4),
+          _dotPaint,
+        );
+        canvas.drawRect(
+          Rect.fromCenter(center: Offset(padCenter.dx + rx, padCenter.dy), width: 4, height: 4),
+          _dotPaint,
+        );
+        canvas.drawRect(
+          Rect.fromCenter(center: Offset(padCenter.dx, padCenter.dy - ry), width: 4, height: 4),
+          _dotPaint,
+        );
+        canvas.drawRect(
+          Rect.fromCenter(center: Offset(padCenter.dx, padCenter.dy + ry), width: 4, height: 4),
+          _dotPaint,
+        );
+      }
+
+      // 2. Nhãn tên class khung pixel rõ ràng trên đầu đồng đội
+      final tp = isHighlighted ? _highlightLabel : _normalLabel;
+      final floatY = isHighlighted ? math.sin(_time * 6.0) * 2.0 : 0.0;
+      final pillW = tp.width + 14;
+      final pillH = tp.height + 7;
+      final pillRect = Rect.fromCenter(
+        center: Offset(center.dx, -10 + floatY),
+        width: pillW,
+        height: pillH,
+      );
+      final pillRRect = RRect.fromRectAndRadius(
+        pillRect,
+        const Radius.circular(GameConstants.hudBarCornerRadius + 1),
+      );
+
+      canvas.drawRRect(pillRRect.shift(const Offset(2, 2)), _labelShadowPaint);
+      canvas.drawRRect(pillRRect, _labelBgPaint);
+      _labelBorderPaint.color = isHighlighted
+          ? heroInfo.themeColor
+          : GameConstants.cardBorderColor;
+      canvas.drawRRect(pillRRect, _labelBorderPaint);
+
+      tp.paint(
+        canvas,
+        Offset(
+          pillRect.left + (pillW - tp.width) / 2,
+          pillRect.top + (pillH - tp.height) / 2,
+        ),
+      );
     }
   }
 }
 
-/// Nhân vật người chơi tự do di chuyển trong sảnh chờ
+/// Nhân vật người chơi tự do di chuyển trong sảnh chờ (hỗ trợ strip 10 frame: idle 2f + walk 4f + dash 1f)
 class LobbyPlayerComponent extends PositionComponent
     with HasGameReference<LobbyGame> {
-  SpriteComponent? _bodySprite;
+  SpriteAnimationComponent? _bodyAnim;
   SpriteComponent? _weaponSprite;
+  _LobbyCharacterAnimations? _currentAnims;
+  _LobbyAnimState _animState = _LobbyAnimState.idle;
+
   final Vector2 _moveDir = Vector2.zero();
   Vector2 _facingDir = Vector2(1, 0);
   double _dashTimer = 0;
+  double _walkTime = 0;
 
-  LobbyPlayerComponent({required super.position})
+  final Paint _shadowPaint = Paint()
+    ..color = GameConstants.pixelShadowBlack.withValues(alpha: 0.40);
+  final Paint _dashAuraPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.2
+    ..color = GameConstants.pixelCyan.withValues(alpha: 0.85);
+
+  LobbyPlayerComponent({required Vector2 position})
     : super(
-        size: Vector2.all(GameConstants.playerSize),
+        position: position,
+        size: Vector2.all(LobbyGame.lobbyCharacterSize),
         anchor: Anchor.center,
-        priority: 10,
+        priority: position.y.round(),
       );
 
   @override
@@ -234,26 +676,28 @@ class LobbyPlayerComponent extends PositionComponent
   }
 
   Future<void> reloadAppearance(PlayerClassInfo hero) async {
-    final playerImage = await game.images.load(hero.flameSpritePath);
+    final anims = await game._getOrLoadHeroAnimations(hero);
     final weaponImage = await game.images.load(hero.primaryWeapon.flamePath);
+    _currentAnims = anims;
 
-    if (_bodySprite == null) {
-      _bodySprite = SpriteComponent(
-        sprite: Sprite(playerImage),
+    final nextAnim = _animationForState(anims, _animState);
+    if (_bodyAnim == null) {
+      _bodyAnim = SpriteAnimationComponent(
+        animation: nextAnim,
         size: size,
         anchor: Anchor.center,
         position: size / 2,
         paint: Paint()..filterQuality = FilterQuality.none,
       );
-      add(_bodySprite!);
+      add(_bodyAnim!);
     } else {
-      _bodySprite!.sprite = Sprite(playerImage);
+      _bodyAnim!.animation = nextAnim;
     }
 
     if (_weaponSprite == null) {
       _weaponSprite = SpriteComponent(
         sprite: Sprite(weaponImage),
-        size: Vector2.all(GameConstants.weaponSize),
+        size: Vector2.all(LobbyGame.lobbyWeaponSize),
         anchor: Anchor.center,
         position: Vector2(size.x * 0.85, size.y * 0.56),
         paint: Paint()..filterQuality = FilterQuality.none,
@@ -262,6 +706,20 @@ class LobbyPlayerComponent extends PositionComponent
       add(_weaponSprite!);
     } else {
       _weaponSprite!.sprite = Sprite(weaponImage);
+    }
+  }
+
+  SpriteAnimation _animationForState(
+    _LobbyCharacterAnimations anims,
+    _LobbyAnimState state,
+  ) {
+    switch (state) {
+      case _LobbyAnimState.idle:
+        return anims.idle;
+      case _LobbyAnimState.walk:
+        return anims.walk;
+      case _LobbyAnimState.dash:
+        return anims.dash;
     }
   }
 
@@ -285,42 +743,78 @@ class LobbyPlayerComponent extends PositionComponent
 
   @override
   void render(Canvas canvas) {
+    // Bóng đổ dưới chân nhân vật
     canvas.drawOval(
       Rect.fromCenter(
-        center: Offset(size.x / 2, size.y - 3),
-        width: size.x * 0.65,
-        height: 10,
+        center: Offset(size.x / 2, size.y - 7),
+        width: size.x * 0.60,
+        height: 12,
       ),
-      Paint()..color = Colors.black.withValues(alpha: 0.4),
+      _shadowPaint,
     );
+
+    // Vòng năng lượng cyan quanh chân khi lướt nhanh trong sảnh
+    if (_dashTimer > 0) {
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(size.x / 2, size.y - 7),
+          width: size.x * 0.82,
+          height: 18,
+        ),
+        _dashAuraPaint,
+      );
+    }
   }
 
   @override
   void update(double dt) {
     super.update(dt);
     final speed = game.selectedClass.moveSpeed * 1.15;
-    if (_dashTimer > 0) {
+    final bool isDashing = _dashTimer > 0;
+    final bool isMoving = _moveDir.length2 > 0.001;
+
+    if (isDashing) {
       _dashTimer -= dt;
       position.add(_facingDir * speed * 2.6 * dt);
-    } else if (_moveDir.length2 > 0.001) {
+    } else if (isMoving) {
       position.add(_moveDir * speed * dt);
+      _walkTime += dt;
     }
 
     // Giới hạn đi trong sàn phòng chờ an toàn
     position.x = position.x.clamp(95.0, LobbyGame.roomWidth - 95.0);
     position.y = position.y.clamp(210.0, LobbyGame.roomHeight - 64.0);
 
-    if (_bodySprite != null && _facingDir.x.abs() > 0.05) {
+    // Sắp xếp độ sâu theo trục Y để đi trước/sau đồng đội tự nhiên
+    final nextPriority = position.y.round();
+    if (priority != nextPriority) {
+      priority = nextPriority;
+    }
+
+    // Chuyển trạng thái hoạt ảnh mượt giữa idle / walk / dash
+    final nextState = isDashing
+        ? _LobbyAnimState.dash
+        : (isMoving ? _LobbyAnimState.walk : _LobbyAnimState.idle);
+    if (nextState != _animState && _bodyAnim != null && _currentAnims != null) {
+      _animState = nextState;
+      _bodyAnim!.animation = _animationForState(_currentAnims!, nextState);
+    }
+
+    // Lật ngang nhân vật theo hướng quay trái/phải
+    if (_bodyAnim != null && _facingDir.x.abs() > 0.05) {
       final flipX = _facingDir.x < 0 ? -1.0 : 1.0;
-      if (_bodySprite!.scale.x != flipX) {
-        _bodySprite!.scale.x = flipX;
+      if (_bodyAnim!.scale.x != flipX) {
+        _bodyAnim!.scale.x = flipX;
       }
     }
+
+    // Vũ khí xoay nhẹ quanh tay nhân vật
     if (_weaponSprite != null) {
       final aimAngle = math.atan2(_facingDir.y, _facingDir.x);
+      final walkBob = isMoving ? math.sin(_walkTime * 14.0) * 1.6 : 0.0;
       _weaponSprite!.position.setValues(
-        size.x / 2 + _facingDir.x * 19.0,
-        size.y / 2 + _facingDir.y * 19.0,
+        size.x / 2 + _facingDir.x * 24.0,
+        size.y / 2 + 2.0 + _facingDir.y * 24.0 + walkBob,
       );
       _weaponSprite!.angle = aimAngle;
       final weaponFlipY = _facingDir.x < 0 ? -1.0 : 1.0;
@@ -336,7 +830,13 @@ class LobbyGame extends FlameGame with KeyboardEvents {
   static const double roomWidth = 1280.0;
   static const double roomHeight = 690.0;
 
+  /// Kích thước nhân vật và vũ khí cân đối với nền sảnh 1280x690
+  static const double lobbyCharacterSize = 72.0;
+  static const double lobbyWeaponSize = 38.0;
+
   static final Vector2 portalPosition = Vector2(640.0, 222.0);
+  // [TẠM THỜI] Khu vực test Boss nhanh (đặt bên phải phòng, tách xa cổng chính và 3 đồng đội)
+  static final Vector2 bossTestPortalPosition = Vector2(1070.0, 290.0);
   static final Map<PlayerClassType, Vector2> heroSpotPositions = {
     PlayerClassType.it: Vector2(465.0, 415.0),
     PlayerClassType.food: Vector2(285.0, 515.0),
@@ -345,6 +845,8 @@ class LobbyGame extends FlameGame with KeyboardEvents {
 
   PlayerClassInfo selectedClass;
   final VoidCallback? onPortalEntered;
+  // [TẠM THỜI] Callback mở hộp thoại chọn nhanh 4 Boss khi đi vào cổng Test Boss
+  final VoidCallback? onBossTestEntered;
 
   final ValueNotifier<LobbyInteractionTarget> nearbyInteractionNotifier =
       ValueNotifier(LobbyInteractionTarget.none);
@@ -353,8 +855,13 @@ class LobbyGame extends FlameGame with KeyboardEvents {
   LobbyPlayerComponent? _player;
   LobbyPlayerComponent? get lobbyPlayer => _player;
 
+  _PortalGateComponent? _portalGate;
+  // [TẠM THỜI] Khu vực test Boss nhanh
+  _BossTestPortalComponent? _bossTestPortal;
   final List<_HeroSpotComponent> _heroSpots = [];
+  final Map<PlayerClassType, _LobbyCharacterAnimations> _heroAnimCache = {};
   bool _portalLockUntilExit = false;
+  bool _bossTestLockUntilExit = false;
 
   final Set<LogicalKeyboardKey> _pressedKeys = {};
   final Vector2 _keyboardDir = Vector2.zero();
@@ -362,6 +869,7 @@ class LobbyGame extends FlameGame with KeyboardEvents {
   LobbyGame({
     PlayerClassInfo? initialClass,
     this.onPortalEntered,
+    this.onBossTestEntered,
   }) : selectedClass = initialClass ?? PlayerClassInfo.availableClasses.first {
     selectedClassNotifier = ValueNotifier(selectedClass);
   }
@@ -369,19 +877,101 @@ class LobbyGame extends FlameGame with KeyboardEvents {
   @override
   Color backgroundColor() => GameConstants.backgroundColor;
 
+  /// Đọc strip sprite sheet 10 frame (idle 0..1, walk 2..5, dash 6) có fallback ảnh đơn
+  Future<_LobbyCharacterAnimations> _getOrLoadHeroAnimations(
+    PlayerClassInfo hero,
+  ) async {
+    final cached = _heroAnimCache[hero.type];
+    if (cached != null) {
+      return cached;
+    }
+
+    final sheetPath = hero.flameSpritePath.replaceFirst('.png', '_sheet.png');
+    ui.Image image;
+    try {
+      image = await images.load(sheetPath);
+    } catch (_) {
+      images.clear(sheetPath);
+      image = await images.load(hero.flameSpritePath);
+    }
+
+    final bundle = _slicePlayerAnims(image);
+    _heroAnimCache[hero.type] = bundle;
+    return bundle;
+  }
+
+  /// Cắt bộ animation nhân vật theo strip 10 frame mới (idle: 0..1, walk: 2..5, dash: 6)
+  _LobbyCharacterAnimations _slicePlayerAnims(ui.Image sheet) {
+    final cell = sheet.height.toDouble();
+    if (sheet.width >= sheet.height * 10) {
+      return _LobbyCharacterAnimations(
+        idle: _sliceStrip(sheet, start: 0, count: 2, cell: cell, stepTime: 0.24),
+        walk: _sliceStrip(sheet, start: 2, count: 4, cell: cell, stepTime: 0.12),
+        dash: _sliceStrip(sheet, start: 6, count: 1, cell: cell, stepTime: 0.12),
+      );
+    }
+
+    // Fallback an toàn nếu ảnh đơn 64x64 frame 0
+    final singleAnim = _sliceStrip(
+      sheet,
+      start: 0,
+      count: 1,
+      cell: cell,
+      stepTime: 0.24,
+    );
+    return _LobbyCharacterAnimations(
+      idle: singleAnim,
+      walk: singleAnim,
+      dash: singleAnim,
+    );
+  }
+
+  SpriteAnimation _sliceStrip(
+    ui.Image sheet, {
+    required int start,
+    required int count,
+    required double cell,
+    required double stepTime,
+  }) {
+    final totalCols = (sheet.width ~/ cell.round()).clamp(1, 64);
+    final sprites = List<Sprite>.generate(count, (i) {
+      final col = (start + i) % totalCols;
+      return Sprite(
+        sheet,
+        srcPosition: Vector2(col * cell, 0),
+        srcSize: Vector2(cell, cell),
+      );
+    });
+    return SpriteAnimation.spriteList(sprites, stepTime: stepTime, loop: true);
+  }
+
   @override
   FutureOr<void> onLoad() async {
     await super.onLoad();
 
-    await images.loadAll([
-      GameConstants.lobbyFlameBgPath,
-      for (final h in PlayerClassInfo.availableClasses) h.flameSpritePath,
-      for (final h in PlayerClassInfo.availableClasses)
-        h.primaryWeapon.flamePath,
+    // Nạp song song nền sảnh, vũ khí và sprite sheet của cả 3 nhân vật để khởi động nhanh
+    await Future.wait([
+      images.loadAll([
+        GameConstants.lobbyFlameBgPath,
+        for (final h in PlayerClassInfo.availableClasses)
+          h.primaryWeapon.flamePath,
+      ]),
+      for (final hero in PlayerClassInfo.availableClasses)
+        _getOrLoadHeroAnimations(hero),
     ]);
 
     world.add(_LobbyBackgroundComponent());
-    world.add(_PortalGateComponent(position: portalPosition));
+
+    final portalComp = _PortalGateComponent(position: portalPosition);
+    _portalGate = portalComp;
+    world.add(portalComp);
+
+    // [TẠM THỜI] Khu vực test Boss nhanh trong phòng chờ
+    final bossTestComp = _BossTestPortalComponent(
+      position: bossTestPortalPosition,
+    );
+    _bossTestPortal = bossTestComp;
+    world.add(bossTestComp);
 
     for (final hero in PlayerClassInfo.availableClasses) {
       final pos = heroSpotPositions[hero.type] ?? Vector2(400, 450);
@@ -408,10 +998,11 @@ class LobbyGame extends FlameGame with KeyboardEvents {
     if (size.x <= 0 || size.y <= 0) {
       return;
     }
-    // Zoom vừa đủ để không bao giờ lộ viền đen ngoài ảnh sảnh chờ
+    // Zoom hài hòa theo chiều cao màn hình và không bao giờ lộ viền đen ngoài ảnh sảnh chờ
     final zoomX = size.x / roomWidth;
     final zoomY = size.y / roomHeight;
-    final desiredZoom = math.max(math.max(zoomX, zoomY), 1.05);
+    final responsiveZoom = (size.y / 380.0).clamp(0.92, 1.35);
+    final desiredZoom = math.max(math.max(zoomX, zoomY), responsiveZoom);
     camera.viewfinder.zoom = desiredZoom;
     _clampCameraToPlayer();
   }
@@ -441,12 +1032,16 @@ class LobbyGame extends FlameGame with KeyboardEvents {
     _player?.setMoveDirection(direction);
   }
 
-  /// Tương tác với đối tượng gần nhất (Đổi nhân vật hoặc Vào cổng; nếu không đứng cạnh ai thì lướt nhẹ)
+  /// Tương tác với đối tượng gần nhất (Đổi nhân vật, Vào cổng hoặc Test Boss; không đứng cạnh ai thì lướt nhẹ)
   void interactOrStep() {
     final target = nearbyInteractionNotifier.value;
     if (target.isPortal) {
       AudioSettingsService.instance.playUiClick();
       onPortalEntered?.call();
+    } else if (target.isBossTest) {
+      // [TẠM THỜI] Khu vực test Boss nhanh
+      AudioSettingsService.instance.playUiClick();
+      onBossTestEntered?.call();
     } else if (target.hero != null) {
       selectHero(target.hero!);
     } else {
@@ -469,6 +1064,11 @@ class LobbyGame extends FlameGame with KeyboardEvents {
     _portalLockUntilExit = true;
   }
 
+  // [TẠM THỜI] Đặt lại khóa kích hoạt cổng Test Boss sau khi đóng hộp thoại chọn Boss
+  void clearBossTestTriggerCooldown() {
+    _bossTestLockUntilExit = true;
+  }
+
   @override
   void update(double dt) {
     super.update(dt);
@@ -479,36 +1079,70 @@ class LobbyGame extends FlameGame with KeyboardEvents {
 
     _clampCameraToPlayer();
 
-    // Kiểm tra khoảng cách tới cổng dịch chuyển
+    // Kiểm tra khoảng cách tới cổng dịch chuyển chính
     final distToPortal = activePlayer.position.distanceTo(portalPosition);
     if (distToPortal > 68.0) {
       _portalLockUntilExit = false;
     }
 
+    final nearPortal = distToPortal <= 88.0;
+    _portalGate?.isHighlighted = nearPortal;
+
     LobbyInteractionTarget nextTarget = LobbyInteractionTarget.none;
 
-    if (distToPortal <= 88.0) {
+    if (nearPortal) {
       nextTarget = LobbyInteractionTarget.portal;
-      // Bước thẳng vào lõi cổng sẽ tự động mở bản đồ chọn màn 1-1, 1-2, 1-3...
+      // Bước thẳng vào lõi cổng sẽ tự động mở bản đồ chọn màn 1-1 -> 1-4
       if (distToPortal <= 44.0 && !_portalLockUntilExit) {
         _portalLockUntilExit = true;
         onPortalEntered?.call();
       }
     }
 
-    // Kiểm tra đồng đội gần nhất để đổi nhân vật
+    // [TẠM THỜI] Kiểm tra khoảng cách tới cổng Test Boss nhanh bên phải phòng
+    final distToBossTest = activePlayer.position.distanceTo(
+      bossTestPortalPosition,
+    );
+    if (distToBossTest > 68.0) {
+      _bossTestLockUntilExit = false;
+    }
+    final nearBossTest = distToBossTest <= 86.0;
+    _bossTestPortal?.isHighlighted = nearBossTest;
+
+    if (nearBossTest && !nextTarget.isPortal) {
+      nextTarget = LobbyInteractionTarget.bossTest;
+      if (distToBossTest <= 44.0 && !_bossTestLockUntilExit) {
+        _bossTestLockUntilExit = true;
+        onBossTestEntered?.call();
+      }
+    }
+
+    // Tìm đồng đội gần nhất trong phạm vi tương tác để đổi nhân vật
+    _HeroSpotComponent? closestSpot;
+    double closestDist = 84.0;
     for (final spot in _heroSpots) {
+      spot.isHighlighted = false;
       final isOtherHero = spot.heroInfo.type != selectedClass.type;
-      final near =
-          isOtherHero && activePlayer.position.distanceTo(spot.position) <= 78.0;
-      spot.isHighlighted = near;
-      if (near && !nextTarget.isPortal) {
-        nextTarget = LobbyInteractionTarget.hero(spot.heroInfo);
+      if (!isOtherHero) {
+        continue;
+      }
+      final dist = activePlayer.position.distanceTo(spot.position);
+      if (dist <= closestDist) {
+        closestDist = dist;
+        closestSpot = spot;
+      }
+    }
+
+    if (closestSpot != null) {
+      closestSpot.isHighlighted = true;
+      if (!nextTarget.isPortal && !nextTarget.isBossTest) {
+        nextTarget = LobbyInteractionTarget.hero(closestSpot.heroInfo);
       }
     }
 
     final current = nearbyInteractionNotifier.value;
     if (current.isPortal != nextTarget.isPortal ||
+        current.isBossTest != nextTarget.isBossTest ||
         current.hero?.type != nextTarget.hero?.type) {
       nearbyInteractionNotifier.value = nextTarget;
     }
@@ -569,6 +1203,7 @@ class LobbyGame extends FlameGame with KeyboardEvents {
   void onRemove() {
     nearbyInteractionNotifier.dispose();
     selectedClassNotifier.dispose();
+    _heroAnimCache.clear();
     super.onRemove();
   }
 }

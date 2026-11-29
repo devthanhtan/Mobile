@@ -6,22 +6,27 @@ import '../components/enemy_component.dart';
 import '../components/item_component.dart';
 import '../constants.dart';
 
-/// Bộ hoạt ảnh đã cache sẵn cho Nhân vật & Quái (idle 4f, walk 4f, hit 1f, death 4f)
+/// Bộ hoạt ảnh đã cache sẵn cho Nhân vật & Quái:
+/// - Nhân vật (10 frame = 640x64): idle 2f (0..1), walk 4f (2..5), dash 1f (6), hit 1f (7), death 2f (8..9)
+/// - Quái thường (5 frame = 320x64): idle/walk 2f (0..1), hit 1f (2), death 2f (3..4), dash = null
 class ActorAnimationBundle {
   final SpriteAnimation idle;
   final SpriteAnimation walk;
+  final SpriteAnimation? dash;
   final SpriteAnimation hit;
   final SpriteAnimation death;
 
   const ActorAnimationBundle({
     required this.idle,
     required this.walk,
+    this.dash,
     required this.hit,
     required this.death,
   });
 }
 
-/// Bộ hoạt ảnh đã cache sẵn cho Boss (idle 4f, attack 4f, phase2 4f, death 6f, hit 1f)
+/// Bộ hoạt ảnh đã cache sẵn cho Boss (10 frame = 960x96):
+/// idle 2f (0..1), attack 2f (2..3), phase2 2f (4..5), death 3f (6..8), hit 1f (9)
 class BossAnimationBundle {
   final SpriteAnimation idle;
   final SpriteAnimation attack;
@@ -149,7 +154,8 @@ class PixelSpriteCache {
     }
   }
 
-  /// Xây dựng & cache bộ hoạt ảnh Nhân vật (idle 4f, walk 4f, hit 1f, death 4f)
+  /// Xây dựng & cache bộ hoạt ảnh Nhân vật 10 frame (640x64):
+  /// idle 2f (0..1), walk 4f (2..5), dash 1f (6), hit 1f (7), death 2f (8..9)
   Future<ActorAnimationBundle> buildPlayerAnimations({
     required Images images,
     required String baseFlamePath,
@@ -161,15 +167,17 @@ class PixelSpriteCache {
     final cell = sheetImg.height.toDouble();
 
     playerAnimations = ActorAnimationBundle(
-      idle: _sliceStrip(sheetImg, start: 0, count: 4, cell: cell, stepTime: 0.16, loop: true),
-      walk: _sliceStrip(sheetImg, start: 4, count: 4, cell: cell, stepTime: 0.10, loop: true),
-      hit: _sliceStrip(sheetImg, start: 8, count: 1, cell: cell, stepTime: 0.08, loop: false),
-      death: _sliceStrip(sheetImg, start: 9, count: 4, cell: cell, stepTime: 0.08, loop: false),
+      idle: _sliceStrip(sheetImg, start: 0, count: 2, cell: cell, stepTime: 0.24, loop: true),
+      walk: _sliceStrip(sheetImg, start: 2, count: 4, cell: cell, stepTime: 0.12, loop: true),
+      dash: _sliceStrip(sheetImg, start: 6, count: 1, cell: cell, stepTime: 0.12, loop: true),
+      hit: _sliceStrip(sheetImg, start: 7, count: 1, cell: cell, stepTime: 0.08, loop: false),
+      death: _sliceStrip(sheetImg, start: 8, count: 2, cell: cell, stepTime: 0.12, loop: false),
     );
     return playerAnimations!;
   }
 
-  /// Xây dựng & cache bộ hoạt ảnh cho 3 loại Quái thường (idle/move 4f, hit 1f, death 4f)
+  /// Xây dựng & cache bộ hoạt ảnh cho 3 loại Quái thường 5 frame (320x64):
+  /// move 2f (0..1), hit 1f (2), death 2f (3..4)
   Future<void> buildAllEnemyAnimations(Images images) async {
     const configs = <NormalEnemyType, String>{
       NormalEnemyType.deadline: GameConstants.enemyDeadlinePath,
@@ -187,22 +195,23 @@ class PixelSpriteCache {
       final moveAnim = _sliceStrip(
         sheetImg,
         start: 0,
-        count: 4,
+        count: 2,
         cell: cell,
-        stepTime: 0.10,
+        stepTime: 0.18,
         loop: true,
       );
 
       enemyAnimations[type] = ActorAnimationBundle(
         idle: moveAnim,
         walk: moveAnim,
-        hit: _sliceStrip(sheetImg, start: 4, count: 1, cell: cell, stepTime: 0.08, loop: false),
-        death: _sliceStrip(sheetImg, start: 5, count: 4, cell: cell, stepTime: 0.07, loop: false),
+        hit: _sliceStrip(sheetImg, start: 2, count: 1, cell: cell, stepTime: 0.08, loop: false),
+        death: _sliceStrip(sheetImg, start: 3, count: 2, cell: cell, stepTime: 0.11, loop: false),
       );
     }
   }
 
-  /// Xây dựng & cache bộ hoạt ảnh cho Boss (idle 4f, attack 4f, phase2 4f, death 6f, hit 1f)
+  /// Xây dựng & cache bộ hoạt ảnh cho Boss 10 frame (960x96):
+  /// idle 2f (0..1), attack 2f (2..3), phase2 2f (4..5), death 3f (6..8), hit 1f (9)
   Future<BossAnimationBundle> buildBossAnimations({
     required Images images,
     required String baseFlamePath,
@@ -214,16 +223,16 @@ class PixelSpriteCache {
     final cell = sheetImg.height.toDouble();
 
     bossAnimations = BossAnimationBundle(
-      idle: _sliceStrip(sheetImg, start: 0, count: 4, cell: cell, stepTime: 0.15, loop: true),
-      attack: _sliceStrip(sheetImg, start: 4, count: 4, cell: cell, stepTime: 0.12, loop: true),
-      phase2: _sliceStrip(sheetImg, start: 8, count: 4, cell: cell, stepTime: 0.10, loop: true),
-      death: _sliceStrip(sheetImg, start: 12, count: 6, cell: cell, stepTime: 0.09, loop: false),
-      hit: _sliceStrip(sheetImg, start: 18, count: 1, cell: cell, stepTime: 0.08, loop: false),
+      idle: _sliceStrip(sheetImg, start: 0, count: 2, cell: cell, stepTime: 0.22, loop: true),
+      attack: _sliceStrip(sheetImg, start: 2, count: 2, cell: cell, stepTime: 0.16, loop: true),
+      phase2: _sliceStrip(sheetImg, start: 4, count: 2, cell: cell, stepTime: 0.14, loop: true),
+      death: _sliceStrip(sheetImg, start: 6, count: 3, cell: cell, stepTime: 0.12, loop: false),
+      hit: _sliceStrip(sheetImg, start: 9, count: 1, cell: cell, stepTime: 0.08, loop: false),
     );
     return bossAnimations!;
   }
 
-  /// Xây dựng & cache hoạt ảnh 4 frame nhấp nhô + lấp lánh cho 4 loại Vật phẩm
+  /// Xây dựng & cache hoạt ảnh 2 frame (128x64) nhấp nhô + lấp lánh cho 4 loại Vật phẩm
   Future<void> buildAllItemAnimations(Images images) async {
     const configs = <DropItemType, String>{
       DropItemType.coffee: GameConstants.itemCoffeePath,
@@ -243,9 +252,9 @@ class PixelSpriteCache {
       itemAnimations[type] = _sliceStrip(
         sheetImg,
         start: 0,
-        count: 4,
+        count: 2,
         cell: cell,
-        stepTime: 0.15,
+        stepTime: 0.26,
         loop: true,
       );
     }

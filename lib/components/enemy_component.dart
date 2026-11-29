@@ -77,15 +77,19 @@ class EnemyComponent extends PositionComponent
        super(
          size: Vector2.all(
            type == NormalEnemyType.quiz
-               ? GameConstants.enemySize + 6
+               ? GameConstants.enemySize + 8
                : GameConstants.enemySize,
          ),
          anchor: Anchor.center,
          priority: 9,
        ) {
     _aiFrameCounter = _enemyId % GameConstants.farEnemyAiFrameInterval;
-    _shadowSize.setValues(size.x * 0.72, 12.0);
-    _shadowPos.setValues((size.x - _shadowSize.x) * 0.5, size.y - 10.0);
+    // Bóng đổ dưới chân tỉ lệ theo kích thước quái (~68% chiều ngang, ~22% chiều cao)
+    _shadowSize.setValues(size.x * 0.68, size.y * 0.22);
+    _shadowPos.setValues(
+      (size.x - _shadowSize.x) * 0.5,
+      size.y - _shadowSize.y * 0.85,
+    );
   }
 
   static double _baseHp(NormalEnemyType type) {

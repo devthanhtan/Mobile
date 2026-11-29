@@ -23,8 +23,9 @@ class ItemComponent extends PositionComponent
   double _age = 0;
   bool isCollected = false;
   static const double _maxLifetime = 18.0;
-  static const double _magnetRangeSq = 88.0 * 88.0;
-  static const double _pickupRangeSq = 30.0 * 30.0;
+  // Tăng nhẹ vùng hút & nhặt khớp kích thước mới của nhân vật (60px) và vật phẩm (36px)
+  static const double _magnetRangeSq = 96.0 * 96.0;
+  static const double _pickupRangeSq = 34.0 * 34.0;
 
   static final Map<DropItemType, Paint> _auraPaints = {
     DropItemType.noodle: Paint()

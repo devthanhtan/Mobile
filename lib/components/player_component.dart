@@ -61,11 +61,12 @@ class _DashAfterimageComponent extends PositionComponent {
 enum _PlayerAnimState {
   idle,
   walk,
+  dash,
   hit,
   death,
 }
 
-/// Nhân vật người chơi sử dụng SpriteAnimationComponent đã cache (idle 4f, walk 4f, hit 1f, death 4f)
+/// Nhân vật người chơi sử dụng SpriteAnimationComponent đã cache (17 frame: idle 4f, walk 6f, dash 2f, hit 1f, death 4f)
 /// và hệ thống 5 vũ khí Strategy riêng (Bút bi, Laptop laser 0.4s, USB nảy tường, Trà sữa hồi máu, Giáo trình cận chiến).
 class PlayerComponent extends PositionComponent
     with CollisionCallbacks, HasGameReference<HuitDeadlineGame> {
@@ -217,6 +218,10 @@ class PlayerComponent extends PositionComponent
       case _PlayerAnimState.walk:
         _bodyAnim!.animation = _anims!.walk;
         break;
+      case _PlayerAnimState.dash:
+        // Phát hoạt ảnh lao người khi Dash (dự phòng walk nếu thiếu)
+        _bodyAnim!.animation = _anims!.dash ?? _anims!.walk;
+        break;
       case _PlayerAnimState.hit:
         _bodyAnim!.animation = _anims!.hit;
         break;
@@ -283,6 +288,9 @@ class PlayerComponent extends PositionComponent
     _dashTimer = GameConstants.dashDurationSeconds;
     dashCooldownRemaining = GameConstants.dashCooldownSeconds;
     _afterimageTimer = 0;
+    if (_hitAnimTimer <= 0) {
+      _setAnimState(_PlayerAnimState.dash);
+    }
     AudioSettingsService.instance.playDash();
     _publishDashCooldown(force: true);
     return true;
@@ -446,11 +454,16 @@ class PlayerComponent extends PositionComponent
       _coffeeBuffTimer = math.max(0.0, _coffeeBuffTimer - dt);
     }
 
-    // 1. Di chuyển tại chỗ & cập nhật hoạt ảnh idle/walk/hit
+    // 1. Di chuyển & cập nhật hoạt ảnh: dash (2f) -> walk (6f) -> idle (4f)
     final coffeeSpeedBoost = _coffeeBuffTimer > 0 ? 1.25 : 1.0;
-    final isMoving = _dashTimer > 0 || _moveDirection.length2 > 0.001;
     if (_hitAnimTimer <= 0) {
-      _setAnimState(isMoving ? _PlayerAnimState.walk : _PlayerAnimState.idle);
+      if (isDashing) {
+        _setAnimState(_PlayerAnimState.dash);
+      } else if (_moveDirection.length2 > 0.001) {
+        _setAnimState(_PlayerAnimState.walk);
+      } else {
+        _setAnimState(_PlayerAnimState.idle);
+      }
     }
 
     if (_dashTimer > 0) {
@@ -486,9 +499,12 @@ class PlayerComponent extends PositionComponent
     // 2. Auto-aim làm mới mỗi 0.15s trên danh sách game.enemies đã cache
     _updateActiveAimDirection(dt);
 
-    // Hướng trái = lật ngang (scale.x = -1.0)
-    if (_bodyAnim != null && _activeDir.x.abs() > 0.05) {
-      final desiredScaleX = _activeDir.x < 0 ? -1.0 : 1.0;
+    // Hướng trái = lật ngang (scale.x = -1.0); khi đang Dash ưu tiên hướng lướt
+    final facingX = isDashing && _dashDirection.x.abs() > 0.05
+        ? _dashDirection.x
+        : _activeDir.x;
+    if (_bodyAnim != null && facingX.abs() > 0.05) {
+      final desiredScaleX = facingX < 0 ? -1.0 : 1.0;
       if (_bodyAnim!.scale.x != desiredScaleX) {
         _bodyAnim!.scale.x = desiredScaleX;
       }

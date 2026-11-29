@@ -234,15 +234,30 @@ void main() {
         lessThan(1.0),
       );
 
-      // 4. Kiểm tra cache SpriteAnimation tạo 1 lần cho Player, Enemy, Boss, Item
+      // 4. Kiểm tra cache SpriteAnimation tạo 1 lần theo chuẩn giảm frame (10f / 5f / 10f / 2f)
       expect(game.spriteCache.playerAnimations, isNotNull);
-      expect(game.spriteCache.playerAnimations!.idle.frames.length, equals(4));
+      expect(game.spriteCache.playerAnimations!.idle.frames.length, equals(2));
       expect(game.spriteCache.playerAnimations!.walk.frames.length, equals(4));
+      expect(game.spriteCache.playerAnimations!.dash, isNotNull);
+      expect(game.spriteCache.playerAnimations!.dash!.frames.length, equals(1));
       expect(game.spriteCache.playerAnimations!.hit.frames.length, equals(1));
-      expect(game.spriteCache.playerAnimations!.death.frames.length, equals(4));
+      expect(game.spriteCache.playerAnimations!.death.frames.length, equals(2));
+      expect(
+        game.spriteCache.enemyAnimations[NormalEnemyType.deadline]!.walk.frames.length,
+        equals(2),
+      );
+      expect(
+        game.spriteCache.enemyAnimations[NormalEnemyType.deadline]!.death.frames.length,
+        equals(2),
+      );
       expect(game.spriteCache.bossAnimations, isNotNull);
-      expect(game.spriteCache.bossAnimations!.death.frames.length, equals(6));
+      expect(game.spriteCache.bossAnimations!.idle.frames.length, equals(2));
+      expect(game.spriteCache.bossAnimations!.attack.frames.length, equals(2));
+      expect(game.spriteCache.bossAnimations!.phase2.frames.length, equals(2));
+      expect(game.spriteCache.bossAnimations!.death.frames.length, equals(3));
+      expect(game.spriteCache.bossAnimations!.hit.frames.length, equals(1));
       expect(game.spriteCache.itemAnimations.length, equals(4));
+      expect(game.spriteCache.itemAnimations.values.first.frames.length, equals(2));
 
       // 5. Kiểm tra 5 vũ khí riêng trong WeaponConfig (Bút bi, Laptop 0.4s laser, USB nảy, Trà sữa hồi máu, Giáo trình cận chiến)
       expect(WeaponConfig.allWeapons.length, equals(5));
