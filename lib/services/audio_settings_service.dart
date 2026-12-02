@@ -1,12 +1,24 @@
+import 'dart:async';
 import 'dart:io' show Platform;
+
 import 'package:flame_audio/flame_audio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../constants.dart';
+import 'sound_effect_pool.dart';
 
 /// Quản lý cài đặt bật/tắt và âm lượng Nhạc nền (BGM) & Hiệu ứng âm thanh (SFX)
-class AudioSettingsService extends ChangeNotifier {
-  AudioSettingsService._();
+class AudioSettingsService extends ChangeNotifier with WidgetsBindingObserver {
+  AudioSettingsService._()
+    : _poolFactory = _createSfxPool,
+      _allowAudioInTests = false;
+
+  @visibleForTesting
+  AudioSettingsService.forTesting(this._poolFactory)
+    : _allowAudioInTests = true;
 
   static final AudioSettingsService instance = AudioSettingsService._();
 
@@ -22,6 +34,18 @@ class AudioSettingsService extends ChangeNotifier {
   bool _initialized = false;
   bool _bgmStarted = false;
   int _lastShootSfxMs = 0;
+  final Future<SoundEffectPool> Function(String) _poolFactory;
+  final bool _allowAudioInTests;
+  final Map<String, SoundEffectPool> _sfxPools = {};
+  final Set<String> _failedSfx = {};
+  final Set<String> _startingSfx = {};
+  final Set<Future<void>> _pendingSfx = {};
+  Future<void>? _initialization;
+  Future<void>? _preparingSfx;
+  Future<void>? _releasingSfx;
+  bool _sfxSuspended = false;
+  bool _disposed = false;
+  int _sfxGeneration = 0;
 
   bool get musicEnabled => _musicEnabled;
   bool get sfxEnabled => _sfxEnabled;
@@ -32,13 +56,15 @@ class AudioSettingsService extends ChangeNotifier {
   double get effectiveSfxVolume => _sfxEnabled ? _sfxVolume : 0.0;
 
   bool get _isTestEnvironment =>
-      !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
+      !_allowAudioInTests &&
+      !kIsWeb &&
+      Platform.environment.containsKey('FLUTTER_TEST');
 
-  Future<void> init() async {
-    if (_initialized) {
-      return;
-    }
+  Future<void> init() => _initialization ??= _initialize();
+
+  Future<void> _initialize() async {
     _initialized = true;
+    WidgetsBinding.instance.addObserver(this);
     try {
       final prefs = await SharedPreferences.getInstance();
       _musicEnabled = prefs.getBool(_musicEnabledKey) ?? true;
@@ -49,15 +75,110 @@ class AudioSettingsService extends ChangeNotifier {
     } catch (_) {
       // An toàn khi chạy trong môi trường test không mock SharedPreferences
     }
+    await prepareSfx();
+  }
+
+  static Future<SoundEffectPool> _createSfxPool(String file) async {
+    final bytes = await rootBundle.load('assets/audio/$file');
+    return SoundEffectPool.create(
+      file: file,
+      duration: SoundEffectPool.wavDuration(bytes),
+      maxVoices: file == GameConstants.sfxShootAudio ? 3 : 1,
+    );
+  }
+
+  /// Nạp trước một lần; các lần gọi đồng thời dùng chung cùng một Future.
+  Future<void> prepareSfx() async {
+    await _releasingSfx;
+    if (_disposed || _isTestEnvironment || _sfxSuspended || !_sfxEnabled) {
+      return;
+    }
+    await (_preparingSfx ??= _loadSfxPools().whenComplete(() {
+      _preparingSfx = null;
+    }));
+  }
+
+  Future<void> _loadSfxPools() async {
+    for (final file in const [
+      GameConstants.sfxShootAudio,
+      GameConstants.sfxDashAudio,
+      GameConstants.sfxUiAudio,
+    ]) {
+      if (_sfxPools.containsKey(file) || _failedSfx.contains(file)) continue;
+      try {
+        _sfxPools[file] = await _poolFactory(file);
+      } catch (error) {
+        _failedSfx.add(file); // Chỉ thử lại khi khởi tạo phiên âm thanh mới.
+        debugPrint('Cannot prepare SFX $file: $error');
+      }
+    }
+  }
+
+  Future<void> releaseSfx() {
+    _sfxGeneration++;
+    return _releasingSfx ??= _releaseSfxPools().whenComplete(() {
+      _releasingSfx = null;
+    });
+  }
+
+  Future<void> _releaseSfxPools() async {
+    await _preparingSfx;
+    await Future.wait(_pendingSfx.toList());
+    final pools = _sfxPools.values.toList();
+    _sfxPools.clear();
+    _failedSfx.clear();
+    for (final pool in pools) {
+      try {
+        await pool.dispose();
+      } catch (error) {
+        debugPrint('Cannot dispose SFX pool: $error');
+      }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _sfxSuspended = true;
+      unawaited(releaseSfx());
+    } else if (state == AppLifecycleState.resumed) {
+      _sfxSuspended = false;
+      unawaited(prepareSfx());
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    if (_initialized) WidgetsBinding.instance.removeObserver(this);
+    unawaited(releaseSfx());
+    super.dispose();
+  }
+
+  /// Stop audio before closing Android's activity, without changing saved settings.
+  Future<void> suspendForExit() async {
+    _sfxSuspended = true;
+    await releaseSfx();
+    if (_isTestEnvironment) return;
+    try {
+      await FlameAudio.bgm.pause();
+    } catch (_) {}
   }
 
   Future<void> ensureBgmPlaying() async {
     await init();
-    if (_isTestEnvironment || !_musicEnabled || _musicVolume <= 0.0) {
+    if (_isTestEnvironment ||
+        _sfxSuspended ||
+        !_musicEnabled ||
+        _musicVolume <= 0.0) {
       return;
     }
     try {
       FlameAudio.bgm.initialize();
+      // BGM has no progress/seek UI; avoid a native position request every frame.
+      FlameAudio.bgm.audioPlayer.positionUpdater = null;
       if (!_bgmStarted) {
         _bgmStarted = true;
         await FlameAudio.bgm.play(
@@ -91,6 +212,7 @@ class AudioSettingsService extends ChangeNotifier {
     _sfxEnabled = enabled;
     notifyListeners();
     await _savePrefBool(_sfxEnabledKey, enabled);
+    if (enabled) await prepareSfx();
   }
 
   Future<void> setMusicVolume(double volume) async {
@@ -138,15 +260,50 @@ class AudioSettingsService extends ChangeNotifier {
     _lastShootSfxMs = now;
     _playSfx(GameConstants.sfxShootAudio);
   }
+
   void playDash() => _playSfx(GameConstants.sfxDashAudio);
 
   void _playSfx(String file) {
-    if (_isTestEnvironment || !_sfxEnabled || _sfxVolume <= 0.0) {
+    if (_disposed ||
+        _isTestEnvironment ||
+        _sfxSuspended ||
+        _releasingSfx != null ||
+        !_sfxEnabled ||
+        _sfxVolume <= 0.0 ||
+        !_startingSfx.add(file)) {
       return;
     }
+    final generation = _sfxGeneration;
+    late final Future<void> task;
+    task = _startSfx(file, generation).whenComplete(() {
+      _startingSfx.remove(file);
+      _pendingSfx.remove(task);
+    });
+    _pendingSfx.add(task);
+    unawaited(task);
+  }
+
+  Future<void> _startSfx(String file, int generation) async {
     try {
-      FlameAudio.play(file, volume: _sfxVolume);
-    } catch (_) {}
+      await prepareSfx();
+      if (_disposed ||
+          _sfxSuspended ||
+          !_sfxEnabled ||
+          _sfxVolume <= 0 ||
+          generation != _sfxGeneration) {
+        return;
+      }
+      await _sfxPools[file]?.play(volume: _sfxVolume);
+    } catch (error) {
+      _failedSfx.add(file);
+      final failedPool = _sfxPools.remove(file);
+      try {
+        await failedPool?.dispose();
+      } catch (disposeError) {
+        debugPrint('Cannot dispose failed SFX pool: $disposeError');
+      }
+      debugPrint('Cannot play SFX $file: $error');
+    }
   }
 
   Future<void> _savePrefBool(String key, bool value) async {

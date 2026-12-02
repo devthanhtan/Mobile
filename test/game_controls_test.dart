@@ -11,8 +11,14 @@ import 'package:huit_deadline/models/stage_info.dart';
 import 'package:huit_deadline/ui/game_screen.dart';
 import 'package:huit_deadline/ui/widgets/game_controls.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:huit_deadline/services/progression_service.dart';
 
 void main() {
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    ProgressionService.useForTesting(ProgressionService());
+    await ProgressionService.instance.init();
+  });
   testWidgets('VirtualJoystick updates direction and resets on release', (
     tester,
   ) async {
@@ -199,9 +205,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          home: Scaffold(
-            body: GameWidget(game: game),
-          ),
+          home: Scaffold(body: GameWidget(game: game)),
         ),
       );
 
@@ -232,7 +236,9 @@ void main() {
       for (int i = 0; i < 20; i++) {
         await tester.pump(const Duration(milliseconds: 50));
       }
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
       await tester.pump(const Duration(milliseconds: 16));
 
       expect(
@@ -255,7 +261,9 @@ void main() {
       for (int i = 0; i < 42; i++) {
         await tester.pump(const Duration(milliseconds: 50));
       }
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
       await tester.pump(const Duration(milliseconds: 16));
 
       expect(game.world.children.whereType<EnemyComponent>().isEmpty, isTrue);
@@ -442,7 +450,10 @@ void main() {
 
         expect(leftHudFinder, findsOneWidget);
         expect(timerFinder, findsOneWidget);
-        expect(find.descendant(of: timerFinder, matching: find.text('05:00')), findsOneWidget);
+        expect(
+          find.descendant(of: timerFinder, matching: find.text('05:00')),
+          findsOneWidget,
+        );
         expect(bossBarFinder, findsNothing);
         expect(find.text('TEST BOSS'), findsNothing);
 
@@ -467,7 +478,10 @@ void main() {
         expect(bossBarFinder, findsOneWidget);
 
         final bossBarTopFromPause = tester.getTopLeft(bossBarFinder).dy;
-        expect((bossBarTopFromPause - leftHudTop).abs(), lessThanOrEqualTo(2.0));
+        expect(
+          (bossBarTopFromPause - leftHudTop).abs(),
+          lessThanOrEqualTo(2.0),
+        );
         expect(tester.takeException(), isNull);
 
         // 3. Chế độ quickBossTest: hiện chip 'Màn 1-1' + 'TEST BOSS', đồng hồ biến mất, thanh máu Boss căn ngang hàng HUD người chơi
@@ -491,7 +505,10 @@ void main() {
 
         final quickLeftHudTop = tester.getTopLeft(leftHudFinder).dy;
         final quickBossBarTop = tester.getTopLeft(bossBarFinder).dy;
-        expect((quickBossBarTop - quickLeftHudTop).abs(), lessThanOrEqualTo(2.0));
+        expect(
+          (quickBossBarTop - quickLeftHudTop).abs(),
+          lessThanOrEqualTo(2.0),
+        );
         expect(tester.takeException(), isNull);
       }
     },

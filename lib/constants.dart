@@ -73,6 +73,11 @@ class GameConstants {
   /// Kẹp dt mỗi bước mô phỏng tối đa 1/30 giây để chống xuyên hitbox khi giật khung hình
   static const double maxDeltaTime = 1.0 / 30.0;
 
+  /// Tối đa 4 bước/frame; giữ phần thời gian còn lại để bắt kịp ở frame sau.
+  static const int maxSimulationStepsPerFrame = 4;
+  static const double maxCatchUpSeconds = 0.25;
+  static const double maxScreenShakeIntensity = 8.0;
+
   /// Chu kỳ chọn lại mục tiêu auto-aim (giây) thay vì quét mỗi frame
   static const double autoAimRefreshInterval = 0.15;
 
@@ -93,6 +98,7 @@ class GameConstants {
 
   // --- Full Flutter Asset Paths (UI & Preview) ---
   static const String splashBgAsset = 'assets/images/ui/splash_bg.png';
+  static const String loadingBgAsset = 'assets/images/ui/loading_bg.png';
   static const String lobbyBgAsset = 'assets/images/ui/lobby_bg.png';
   static const String lobbyFlameBgPath = 'ui/lobby_bg.png';
 
@@ -139,22 +145,40 @@ class GameConstants {
   // ===========================================================================
   // BẢNG MÀU 16 MÀU PIXEL ART CHUẨN (docs/art/style_guide.md)
   // ===========================================================================
-  static const Color pixelInk = Color(0xFF141526); // #1 Viền tối 1px & nền chính
+  static const Color pixelInk = Color(
+    0xFF141526,
+  ); // #1 Viền tối 1px & nền chính
   static const Color pixelPanelDark = Color(0xFF1E213A); // #2 Nền panel/thẻ HUD
   static const Color pixelPanelBorder = Color(0xFF4A5580); // #3 Viền khung 2px
   static const Color pixelSlate = Color(0xFF7A86B6); // #4 Text phụ & cooldown
-  static const Color pixelWhite = Color(0xFFF8FAFF); // #5 Text chính & hit flash
+  static const Color pixelWhite = Color(
+    0xFFF8FAFF,
+  ); // #5 Text chính & hit flash
   static const Color pixelCream = Color(0xFFFFE8C8); // #6 Da chibi & trang sách
-  static const Color pixelTan = Color(0xFFD49A6A); // #7 Gỗ giảng đường & bóng da
-  static const Color pixelHuitBlue = Color(0xFF005BAC); // #8 Xanh thương hiệu HUIT
+  static const Color pixelTan = Color(
+    0xFFD49A6A,
+  ); // #7 Gỗ giảng đường & bóng da
+  static const Color pixelHuitBlue = Color(
+    0xFF005BAC,
+  ); // #8 Xanh thương hiệu HUIT
   static const Color pixelCyan = Color(0xFF29E7FF); // #9 Dash, khiên, laser
-  static const Color pixelEmerald = Color(0xFF38D973); // #10 HP an toàn & hồi máu
+  static const Color pixelEmerald = Color(
+    0xFF38D973,
+  ); // #10 HP an toàn & hồi máu
   static const Color pixelGold = Color(0xFFFFD54F); // #11 Xu, đồng hồ, mũ vàng
   static const Color pixelOrange = Color(0xFFFF9800); // #12 Nút CTA & điểm nhấn
-  static const Color pixelDangerRed = Color(0xFFFF3B5C); // #13 HP thấp, đạn quái, Boss
-  static const Color pixelDeepCrimson = Color(0xFF8E1B3A); // #14 Nền cảnh báo Boss
-  static const Color pixelViolet = Color(0xFF8F6BFF); // #15 Bóng tím & quái Quiz
-  static const Color pixelShadowBlack = Color(0xFF090A14); // #16 Bóng cứng pixel
+  static const Color pixelDangerRed = Color(
+    0xFFFF3B5C,
+  ); // #13 HP thấp, đạn quái, Boss
+  static const Color pixelDeepCrimson = Color(
+    0xFF8E1B3A,
+  ); // #14 Nền cảnh báo Boss
+  static const Color pixelViolet = Color(
+    0xFF8F6BFF,
+  ); // #15 Bóng tím & quái Quiz
+  static const Color pixelShadowBlack = Color(
+    0xFF090A14,
+  ); // #16 Bóng cứng pixel
 
   // --- Legacy / Semantic Theme Aliases (giữ tương thích toàn dự án) ---
   static const Color primaryColor = pixelHuitBlue;
@@ -167,8 +191,12 @@ class GameConstants {
   // --- Semantic HUD Surface & State Colors ---
   static const Color hudSurfaceColor = Color(0xDB141526); // pixelInk ~86% alpha
   static const Color hudOverlayScrimColor = Color(0xBF090A14); // phủ modal tối
-  static const Color hudBossPanelBgColor = Color(0xE6260B18); // nền thanh máu Boss
-  static const Color hudWarningBannerBgColor = Color(0xE08E1B3A); // nền cảnh báo Boss
+  static const Color hudBossPanelBgColor = Color(
+    0xE6260B18,
+  ); // nền thanh máu Boss
+  static const Color hudWarningBannerBgColor = Color(
+    0xE08E1B3A,
+  ); // nền cảnh báo Boss
   static const Color hudTrackBgColor = Color(0xFF0E1020); // rãnh nền thanh HP
   static const Color hudHpHealthyColor = pixelEmerald;
   static const Color hudDangerColor = pixelDangerRed;
@@ -190,11 +218,7 @@ class GameConstants {
 
   /// Bóng cứng pixel không blur (tối ưu raster GPU & đúng chất retro)
   static const List<BoxShadow> hudPixelShadow = [
-    BoxShadow(
-      color: pixelShadowBlack,
-      offset: Offset(2, 2),
-      blurRadius: 0,
-    ),
+    BoxShadow(color: pixelShadowBlack, offset: Offset(2, 2), blurRadius: 0),
   ];
 
   // --- HUD Touch Targets & Control Sizes (chuẩn mobile >= 48dp) ---

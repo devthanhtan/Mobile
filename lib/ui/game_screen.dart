@@ -1,12 +1,15 @@
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
+
 import '../constants.dart';
 import '../game/huit_game.dart';
 import '../models/player_class.dart';
 import '../models/stage_info.dart';
+import '../services/progression_service.dart';
 import '../utils/fps_monitor.dart';
 import 'widgets/audio_settings_dialog.dart';
 import 'widgets/game_controls.dart';
+import 'widgets/game_help_dialog.dart';
 
 /// Màn hình chiến đấu nằm ngang tích hợp HUD sinh tồn 5 phút, Boss HP Bar và cụm nút Soul Knight
 /// Mỗi cụm HUD và GameWidget đều được bọc RepaintBoundary để cô lập layer vẽ ở 60 FPS.
@@ -31,6 +34,7 @@ class _GameScreenState extends State<GameScreen> {
   late final HuitDeadlineGame _game;
   late final StageInfo _stage;
   bool _isPaused = false;
+  bool _dialogOpen = false;
 
   @override
   void initState() {
@@ -56,6 +60,33 @@ class _GameScreenState extends State<GameScreen> {
       _game.isPausedByUi = _isPaused;
       _game.paused = _isPaused;
     });
+  }
+
+  Future<void> _openGameDialog({bool help = false}) async {
+    if (_dialogOpen || _game.isChoosingUpgrade) return;
+    _dialogOpen = true;
+    final wasPaused = _game.paused;
+    final wasUiPaused = _game.isPausedByUi;
+    _game.clearPlayerInput();
+    _game.isPausedByUi = true;
+    _game.pauseEngine();
+    SettingsAction? action;
+    try {
+      await _game.bankCoins();
+      if (!mounted) return;
+      if (help) {
+        await GameHelpDialog.show(context);
+      } else {
+        action = await AudioSettingsDialog.show(context);
+      }
+    } finally {
+      _dialogOpen = false;
+      if (mounted && action == null) {
+        _game.clearPlayerInput();
+        _game.isPausedByUi = wasUiPaused;
+        if (!wasPaused) _game.resumeEngine();
+      }
+    }
   }
 
   void _restartMatch() {
@@ -233,8 +264,11 @@ class _GameScreenState extends State<GameScreen> {
                             valueListenable: _game.activeWeaponIndexNotifier,
                             builder: (context, weaponIdx, _) {
                               final weapons = widget.selectedClass.loadout;
-                              final weapon = weapons[
-                                  weaponIdx.clamp(0, weapons.length - 1)];
+                              final weapon =
+                                  weapons[weaponIdx.clamp(
+                                    0,
+                                    weapons.length - 1,
+                                  )];
                               return WeaponSwitchButton(
                                 size: GameConstants.hudWeaponSwitchButtonSize,
                                 weaponAssetPath: weapon.assetPath,
@@ -245,11 +279,14 @@ class _GameScreenState extends State<GameScreen> {
                           ),
                           const SizedBox(height: GameConstants.hudButtonGap),
                           // DashButton tự lắng nghe dashCooldownNotifier qua CustomPainter (không rebuild 60Hz)
-                          DashButton(
-                            size: GameConstants.hudDashButtonSize,
-                            cooldownListenable: _game.dashCooldownNotifier,
-                            cooldownTotal: GameConstants.dashCooldownSeconds,
-                            onDash: _game.triggerDash,
+                          ValueListenableBuilder<double>(
+                            valueListenable: _game.dashCooldownTotalNotifier,
+                            builder: (context, total, _) => DashButton(
+                              size: GameConstants.hudDashButtonSize,
+                              cooldownListenable: _game.dashCooldownNotifier,
+                              cooldownTotal: total,
+                              onDash: _game.triggerDash,
+                            ),
                           ),
                         ],
                       ),
@@ -270,8 +307,128 @@ class _GameScreenState extends State<GameScreen> {
               return _buildModalOverlay(result);
             },
           ),
+          ValueListenableBuilder<List<RunUpgrade>>(
+            valueListenable: _game.upgradeChoicesNotifier,
+            builder: (context, choices, _) => PopScope(
+              canPop: choices.isEmpty,
+              child: choices.isEmpty
+                  ? const SizedBox.shrink()
+                  : _buildUpgradeOverlay(choices),
+            ),
+          ),
         ],
       ),
+    );
+  }
+
+  Widget _buildUpgradeOverlay(List<RunUpgrade> choices) {
+    Widget card(RunUpgrade upgrade) => ElevatedButton(
+      key: ValueKey('upgrade_${upgrade.name}'),
+      onPressed: () => _game.chooseRunUpgrade(upgrade),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: GameConstants.pixelPanelDark,
+        foregroundColor: GameConstants.pixelWhite,
+        padding: const EdgeInsets.all(16),
+        side: const BorderSide(color: GameConstants.pixelCyan, width: 2),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(upgrade.icon, color: GameConstants.pixelCyan, size: 30),
+          const SizedBox(height: 8),
+          Text(
+            upgrade.title,
+            textAlign: TextAlign.center,
+            style: GameConstants.hudTextStyle(fontSize: 15),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            upgrade.description,
+            textAlign: TextAlign.center,
+            style: GameConstants.hudTextStyle(
+              fontSize: 12,
+              color: GameConstants.hudGoldColor,
+            ),
+          ),
+        ],
+      ),
+    );
+    return Stack(
+      key: const Key('run_upgrade_overlay'),
+      children: [
+        const ModalBarrier(
+          dismissible: false,
+          color: GameConstants.hudOverlayScrimColor,
+        ),
+        SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 760),
+                padding: const EdgeInsets.all(18),
+                decoration: GameConstants.hudPixelBoxDecoration(
+                  color: GameConstants.cardColor,
+                  borderColor: GameConstants.hudGoldColor,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'HẠ 70 QUÁI • CHỌN 1 NÂNG CẤP',
+                      textAlign: TextAlign.center,
+                      style: GameConstants.hudTextStyle(
+                        fontSize: 18,
+                        color: GameConstants.hudGoldColor,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Trận đấu đang dừng. Chọn một thẻ để tiếp tục.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        if (constraints.maxWidth < 540) {
+                          return Column(
+                            children: [
+                              for (final upgrade in choices)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: SizedBox(
+                                    width: double.infinity,
+                                    child: card(upgrade),
+                                  ),
+                                ),
+                            ],
+                          );
+                        }
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (var i = 0; i < choices.length; i++) ...[
+                              if (i > 0) const SizedBox(width: 12),
+                              Expanded(child: card(choices[i])),
+                            ],
+                          ],
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Một lần mỗi trận • Chơi lại sẽ trở về chỉ số ban đầu',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -311,9 +468,13 @@ class _GameScreenState extends State<GameScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // Hàng 1: Thanh Máu + Khiên
-              ValueListenableBuilder<double>(
-                valueListenable: _game.playerHpNotifier,
-                builder: (context, hp, _) {
+              ListenableBuilder(
+                listenable: Listenable.merge([
+                  _game.playerHpNotifier,
+                  _game.playerMaxHpNotifier,
+                ]),
+                builder: (context, _) {
+                  final hp = _game.playerHpNotifier.value;
                   final maxHp = _game.playerMaxHpNotifier.value;
                   final ratio = maxHp > 0 ? (hp / maxHp).clamp(0.0, 1.0) : 0.0;
                   return Row(
@@ -525,10 +686,7 @@ class _GameScreenState extends State<GameScreen> {
                 constraints: const BoxConstraints(
                   maxWidth: GameConstants.hudBossBarMaxWidth,
                 ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 6,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 decoration: GameConstants.hudPixelBoxDecoration(
                   color: GameConstants.hudBossPanelBgColor,
                   borderColor: GameConstants.hudDangerColor,
@@ -608,7 +766,7 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   Widget _buildRightControlsHud() {
-    return Row(
+    final controls = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
@@ -657,9 +815,10 @@ class _GameScreenState extends State<GameScreen> {
         ),
         const SizedBox(width: 8),
         _buildPixelHudIconButton(
+          key: const Key('game_audio_settings_button'),
           icon: Icons.settings_rounded,
           iconSize: 22,
-          onTap: () => AudioSettingsDialog.show(context),
+          onTap: _openGameDialog,
         ),
         const SizedBox(width: 8),
         _buildPixelHudIconButton(
@@ -669,14 +828,33 @@ class _GameScreenState extends State<GameScreen> {
         ),
       ],
     );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        controls,
+        const SizedBox(height: 6),
+        Tooltip(
+          message: 'Hướng dẫn chơi',
+          child: _buildPixelHudIconButton(
+            key: const Key('game_help_button'),
+            icon: Icons.help_outline_rounded,
+            iconSize: 24,
+            onTap: () => _openGameDialog(help: true),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildPixelHudIconButton({
+    Key? key,
     required IconData icon,
     required double iconSize,
     required VoidCallback onTap,
   }) {
     return Container(
+      key: key,
       width: GameConstants.hudMinTouchTarget,
       height: GameConstants.hudMinTouchTarget,
       decoration: GameConstants.hudPixelBoxDecoration(
@@ -755,6 +933,43 @@ class _GameScreenState extends State<GameScreen> {
               ),
             ),
             const SizedBox(height: 18),
+            if (isWin || isLose)
+              FutureBuilder<bool>(
+                future: _game.banking,
+                builder: (context, saved) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    widget.quickBossTest
+                        ? 'Đấu thử: không nhận xu, không tiêu buff chuẩn bị.'
+                        : saved.connectionState != ConnectionState.done
+                        ? 'Đang chuyển xu vào ví…'
+                        : saved.data == true
+                        ? 'Xu đã chuyển vào ví • Tổng: ${ProgressionService.instance.coins} xu'
+                        : 'Chưa lưu được xu. Hãy thử về sảnh để lưu lại.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: GameConstants.pixelGold,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ),
+            ValueListenableBuilder<RunUpgrade?>(
+              valueListenable: _game.selectedUpgradeNotifier,
+              builder: (context, upgrade, _) => upgrade == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        'Nâng cấp: ${upgrade.title} — ${upgrade.description}',
+                        textAlign: TextAlign.center,
+                        style: GameConstants.hudTextStyle(
+                          fontSize: 12,
+                          color: GameConstants.pixelCyan,
+                        ),
+                      ),
+                    ),
+            ),
             Row(
               children: [
                 Expanded(
@@ -821,6 +1036,16 @@ class _GameScreenState extends State<GameScreen> {
                 ),
               ],
             ),
+            if (!isWin && !isLose)
+              TextButton.icon(
+                key: const Key('pause_help_button'),
+                style: TextButton.styleFrom(
+                  foregroundColor: GameConstants.pixelCyan,
+                ),
+                onPressed: () => _openGameDialog(help: true),
+                icon: const Icon(Icons.help_outline_rounded),
+                label: const Text('Xem hướng dẫn chơi'),
+              ),
             // [TẠM THỜI] Hỗ trợ test Boss nhanh: nút gọi Boss ngay khi đang Tạm dừng ở pha sinh tồn
             if (!isWin && !isLose && !_game.isBossPhase) ...[
               const SizedBox(height: GameConstants.hudButtonGap),

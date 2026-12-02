@@ -1,132 +1,185 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
 import '../../constants.dart';
 import '../../services/audio_settings_service.dart';
 
-/// Hộp thoại cài đặt âm thanh: bật/tắt nhạc nền, bật/tắt hiệu ứng và kéo chỉnh âm lượng
-class AudioSettingsDialog extends StatelessWidget {
-  const AudioSettingsDialog({super.key});
+enum SettingsAction { home, exit }
 
-  static Future<void> show(BuildContext context) {
-    return showDialog<void>(
+/// Shared settings: sound controls and explicit navigation actions.
+class AudioSettingsDialog extends StatelessWidget {
+  final bool showReturnToStart;
+  const AudioSettingsDialog({super.key, this.showReturnToStart = true});
+
+  static Future<SettingsAction?> show(
+    BuildContext context, {
+    bool showReturnToStart = true,
+  }) async {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final action = await showDialog<SettingsAction>(
       context: context,
-      builder: (_) => const AudioSettingsDialog(),
+      builder: (_) => AudioSettingsDialog(showReturnToStart: showReturnToStart),
     );
+    if (action == SettingsAction.home && navigator.mounted) {
+      navigator.pushNamedAndRemoveUntil('/start', (_) => false);
+    } else if (action == SettingsAction.exit) {
+      await AudioSettingsService.instance.suspendForExit();
+      await SystemNavigator.pop();
+    }
+    return action;
   }
 
   @override
   Widget build(BuildContext context) {
     final audio = AudioSettingsService.instance;
-
     return Dialog(
       backgroundColor: GameConstants.cardColor,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
-        side: const BorderSide(
-          color: GameConstants.cardBorderColor,
-          width: 2,
-        ),
+        side: const BorderSide(color: GameConstants.cardBorderColor, width: 2),
       ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
+        constraints: const BoxConstraints(maxWidth: 680),
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           child: ListenableBuilder(
             listenable: audio,
-            builder: (context, _) {
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.tune_rounded,
-                        color: GameConstants.accentColor,
-                        size: 22,
-                      ),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Text(
-                          'CÀI ĐẶT ÂM THANH',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w900,
-                            fontSize: 16,
-                            letterSpacing: 0.6,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        key: const Key('close_audio_settings_button'),
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.close, color: Colors.white70),
-                        tooltip: 'Đóng',
-                      ),
-                    ],
-                  ),
-                  const Divider(color: Colors.white12, height: 14),
-                  // Nhạc nền (BGM)
-                  _AudioChannelControl(
-                    switchKey: const Key('bgm_toggle_switch'),
-                    sliderKey: const Key('bgm_volume_slider'),
-                    icon: audio.musicEnabled
-                        ? Icons.music_note_rounded
-                        : Icons.music_off_rounded,
-                    label: 'Nhạc nền',
-                    enabled: audio.musicEnabled,
-                    volume: audio.musicVolume,
-                    accentColor: GameConstants.accentColor,
-                    onToggle: audio.setMusicEnabled,
-                    onVolumeChanged: audio.setMusicVolume,
-                  ),
-                  const SizedBox(height: 10),
-                  // Hiệu ứng âm thanh (SFX)
-                  _AudioChannelControl(
-                    switchKey: const Key('sfx_toggle_switch'),
-                    sliderKey: const Key('sfx_volume_slider'),
-                    icon: audio.sfxEnabled
-                        ? Icons.volume_up_rounded
-                        : Icons.volume_off_rounded,
-                    label: 'Hiệu ứng âm thanh',
-                    enabled: audio.sfxEnabled,
-                    volume: audio.sfxVolume,
-                    accentColor: GameConstants.dashCyanColor,
-                    onToggle: audio.setSfxEnabled,
-                    onVolumeChanged: audio.setSfxVolume,
-                  ),
-                  const SizedBox(height: 10),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: SizedBox(
-                      height: 38,
-                      child: ElevatedButton(
-                        onPressed: () {
-                          audio.playUiClick();
-                          Navigator.of(context).pop();
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: GameConstants.accentColor,
-                          foregroundColor: Colors.black,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        child: const Text(
-                          'XONG',
-                          style: TextStyle(fontWeight: FontWeight.w900),
+            builder: (context, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.tune_rounded,
+                      color: GameConstants.accentColor,
+                      size: 22,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'CÀI ĐẶT',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 16,
+                          letterSpacing: .6,
                         ),
                       ),
                     ),
-                  ),
-                ],
-              );
-            },
+                    IconButton(
+                      key: const Key('close_audio_settings_button'),
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close, color: Colors.white70),
+                      tooltip: 'Đóng',
+                    ),
+                  ],
+                ),
+                const Divider(color: Colors.white12, height: 14),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final sound = _soundControls(audio);
+                    final actions = _actions(context);
+                    if (constraints.maxWidth >= 520) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(flex: 3, child: sound),
+                          const SizedBox(width: 16),
+                          Expanded(flex: 2, child: actions),
+                        ],
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [sound, const SizedBox(height: 14), actions],
+                    );
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+
+  Widget _soundControls(AudioSettingsService audio) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      _AudioChannelControl(
+        switchKey: const Key('bgm_toggle_switch'),
+        sliderKey: const Key('bgm_volume_slider'),
+        icon: audio.musicEnabled
+            ? Icons.music_note_rounded
+            : Icons.music_off_rounded,
+        label: 'Nhạc nền',
+        enabled: audio.musicEnabled,
+        volume: audio.musicVolume,
+        accentColor: GameConstants.accentColor,
+        onToggle: audio.setMusicEnabled,
+        onVolumeChanged: audio.setMusicVolume,
+      ),
+      const SizedBox(height: 10),
+      _AudioChannelControl(
+        switchKey: const Key('sfx_toggle_switch'),
+        sliderKey: const Key('sfx_volume_slider'),
+        icon: audio.sfxEnabled
+            ? Icons.volume_up_rounded
+            : Icons.volume_off_rounded,
+        label: 'Hiệu ứng âm thanh',
+        enabled: audio.sfxEnabled,
+        volume: audio.sfxVolume,
+        accentColor: GameConstants.dashCyanColor,
+        onToggle: audio.setSfxEnabled,
+        onVolumeChanged: audio.setSfxVolume,
+      ),
+    ],
+  );
+
+  Widget _actions(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (showReturnToStart) ...[
+        OutlinedButton(
+          key: const Key('settings_home_button'),
+          onPressed: () => Navigator.of(context).pop(SettingsAction.home),
+          style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
+          child: const Row(
+            children: [
+              Icon(Icons.home_rounded, size: 20),
+              SizedBox(width: 8),
+              Expanded(child: Text('Về màn hình đầu')),
+            ],
+          ),
+        ),
+        const Text(
+          'Rời trận sẽ kết thúc lượt chơi hiện tại.',
+          style: TextStyle(color: Colors.white70, fontSize: 11),
+        ),
+        const SizedBox(height: 8),
+      ],
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) ...[
+        OutlinedButton(
+          key: const Key('settings_exit_button'),
+          onPressed: () => Navigator.of(context).pop(SettingsAction.exit),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: GameConstants.pixelDangerRed,
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.exit_to_app_rounded, size: 20),
+              SizedBox(width: 8),
+              Expanded(child: Text('Thoát game')),
+            ],
+          ),
+        ),
+      ],
+    ],
+  );
 }
 
 class _AudioChannelControl extends StatelessWidget {
@@ -169,7 +222,11 @@ class _AudioChannelControl extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(icon, color: enabled ? accentColor : Colors.white38, size: 20),
+              Icon(
+                icon,
+                color: enabled ? accentColor : Colors.white38,
+                size: 20,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(

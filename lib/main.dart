@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import 'constants.dart';
 import 'ui/splash_screen.dart';
 
@@ -46,7 +47,8 @@ class HuitDeadlineApp extends StatelessWidget {
         useMaterial3: true,
         fontFamily: GameConstants.pixelFontFamily,
       ),
-      home: const SplashScreen(),
+      home: const SplashScreen(showLoading: true),
+      routes: {'/start': (_) => const SplashScreen()},
     );
   }
 }

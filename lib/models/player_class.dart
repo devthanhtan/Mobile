@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../constants.dart';
 import 'weapon_config.dart';
 import 'weapon_info.dart';
@@ -10,6 +11,27 @@ enum PlayerClassType {
   eco, // Kinh tế / Quản trị (Mũ vàng)
 }
 
+/// One modest, match-local reward at 70 kills; never mutates shared class data.
+enum RunUpgrade {
+  focus('Ôn đúng trọng tâm', 'Sát thương +15%', Icons.auto_stories_rounded),
+  vitality(
+    'Thể lực mùa thi',
+    'Máu tối đa +20, hồi 20 HP',
+    Icons.favorite_rounded,
+  ),
+  agility(
+    'Chạy kịp deadline',
+    'Tốc độ di chuyển +8%',
+    Icons.directions_run_rounded,
+  ),
+  reflex('Phản xạ sinh viên', 'Giảm 1 giây hồi Dash', Icons.bolt_rounded);
+
+  final String title;
+  final String description;
+  final IconData icon;
+  const RunUpgrade(this.title, this.description, this.icon);
+}
+
 /// Lớp lưu trữ thông tin chỉ số, vũ khí (Data + Strategy) và hình ảnh của từng class
 class PlayerClassInfo {
   final PlayerClassType type;
@@ -17,10 +39,12 @@ class PlayerClassInfo {
   final String department;
   final String description;
   final String spriteAssetPath; // assets/images/... dùng cho Flutter Image UI
-  final String flameSpritePath; // Đường dẫn tương đối dùng cho Flame (player/...)
+  final String
+  flameSpritePath; // Đường dẫn tương đối dùng cho Flame (player/...)
   final String initialWeaponName;
   final String initialWeaponAssetPath;
-  final String flameWeaponPath; // Đường dẫn tương đối dùng cho Flame (weapon/...)
+  final String
+  flameWeaponPath; // Đường dẫn tương đối dùng cho Flame (weapon/...)
   final WeaponConfig primaryWeapon;
   final WeaponConfig secondaryWeapon;
   final double maxHp;
@@ -55,8 +79,7 @@ class PlayerClassInfo {
       type: PlayerClassType.it,
       name: 'Sinh Viên IT',
       department: 'Khoa Công Nghệ Thông Tin',
-      description:
-          'Kính cận code xuyên đêm! Sát thương +20%. Trang bị Bút Bi Thần Tốc & Laptop Laser.',
+      description: 'Kính cận code xuyên đêm! Sát thương +20%. Trang bị Bút Bi Thần Tốc & Laptop Laser.',
       spriteAssetPath: 'assets/images/${GameConstants.playerITPath}',
       flameSpritePath: GameConstants.playerITPath,
       initialWeaponName: 'Bút Bi Thần Tốc',
@@ -73,8 +96,7 @@ class PlayerClassInfo {
       type: PlayerClassType.food,
       name: 'Sinh Viên Thực Phẩm',
       department: 'Khoa Công Nghệ Thực Phẩm',
-      description:
-          'Kính bảo hộ Lab & dinh dưỡng dồi dào (+40% HP). Trang bị Trà Sữa Hồi Máu & Giáo Trình.',
+      description: 'Kính bảo hộ Lab & dinh dưỡng dồi dào (+40% HP). Trang bị Trà Sữa Hồi Máu & Giáo Trình.',
       spriteAssetPath: 'assets/images/${GameConstants.playerFoodPath}',
       flameSpritePath: GameConstants.playerFoodPath,
       initialWeaponName: 'Trà Sữa Trân Châu',
@@ -91,8 +113,7 @@ class PlayerClassInfo {
       type: PlayerClassType.eco,
       name: 'Sinh Viên Kinh Tế',
       department: 'Khoa Quản Trị Kinh Doanh',
-      description:
-          'Mũ vàng năng động, chạy nhanh +20%. Trang bị USB Phi Tiêu Nảy Tường & Giáo Trình.',
+      description: 'Mũ vàng năng động, chạy nhanh +20%. Trang bị USB Phi Tiêu Nảy Tường & Giáo Trình.',
       spriteAssetPath: 'assets/images/${GameConstants.playerEcoPath}',
       flameSpritePath: GameConstants.playerEcoPath,
       initialWeaponName: 'USB Phi Tiêu',
