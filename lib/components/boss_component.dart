@@ -7,23 +7,10 @@ import '../constants.dart';
 import '../game/huit_game.dart';
 import '../models/stage_info.dart';
 import '../utils/pixel_sprite_cache.dart';
-import 'bullet_component.dart';
 
-enum _BossState {
-  intro,
-  chase,
-  radialTelegraph,
-  chargeTelegraph,
-  charging,
-}
+enum _BossState { intro, chase, radialTelegraph, chargeTelegraph, charging }
 
-enum _BossAnimKey {
-  idle,
-  attack,
-  phase2,
-  hit,
-  death,
-}
+enum _BossAnimKey { idle, attack, phase2, hit, death }
 
 /// Boss Thi Cuối Kỳ sử dụng SpriteAnimationComponent với bộ hoạt ảnh đã cache sẵn 1 lần:
 /// - idle: 4 frame
@@ -70,16 +57,14 @@ class BossComponent extends PositionComponent
   bool get isEnraged => hp <= maxHp * 0.55;
   double get contactDamage => isEnraged ? 30.0 : 24.0;
 
-  BossComponent({
-    required super.position,
-    required this.stage,
-  }) : maxHp = stage.bossMaxHp,
-       hp = stage.bossMaxHp,
-       super(
-         size: Vector2.all(GameConstants.bossSize),
-         anchor: Anchor.center,
-         priority: 12,
-       ) {
+  BossComponent({required super.position, required this.stage})
+    : maxHp = stage.bossMaxHp,
+      hp = stage.bossMaxHp,
+      super(
+        size: Vector2.all(GameConstants.bossSize),
+        anchor: Anchor.center,
+        priority: 12,
+      ) {
     // Bóng chân Boss tỉ lệ theo bossSize (rộng ~72%, cao ~14% thân Boss)
     _shadowSize.setValues(size.x * 0.72, size.y * 0.14);
     _shadowPos.setValues(
@@ -178,24 +163,6 @@ class BossComponent extends PositionComponent
       );
       game.onBossDefeated(position.clone());
       removeFromParent();
-    }
-  }
-
-  @override
-  void onCollisionStart(
-    Set<Vector2> intersectionPoints,
-    PositionComponent other,
-  ) {
-    super.onCollisionStart(intersectionPoints, other);
-    if (isDead) {
-      return;
-    }
-    if (other is BulletComponent && !other.isEnemyBullet && !other.isConsumed) {
-      takeDamage(other.damage);
-      other.applyHitFeedbackAndConsumeOrBounce(
-        hitX: position.x,
-        hitY: position.y,
-      );
     }
   }
 

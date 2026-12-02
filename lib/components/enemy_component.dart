@@ -6,13 +6,8 @@ import 'package:flutter/material.dart';
 import '../constants.dart';
 import '../game/huit_game.dart';
 import '../utils/pixel_sprite_cache.dart';
-import 'bullet_component.dart';
 
-enum _EnemyAnimState {
-  move,
-  hit,
-  death,
-}
+enum _EnemyAnimState { move, hit, death }
 
 /// Quái thường sử dụng SpriteAnimationComponent với bộ hoạt ảnh đã cache sẵn 1 lần:
 /// - Deadline: chuông báo thức rung lắc đuổi theo.
@@ -222,9 +217,17 @@ class EnemyComponent extends PositionComponent
       final maxBoundX =
           GameConstants.arenaWidth - GameConstants.arenaPlayableMargin - size.x * 0.5;
       final maxBoundY =
-          GameConstants.arenaHeight - GameConstants.arenaPlayableMargin - size.y * 0.5;
-      position.x = (position.x + knockbackDir.x * invLen).clamp(minBound, maxBoundX);
-      position.y = (position.y + knockbackDir.y * invLen).clamp(minBound, maxBoundY);
+          GameConstants.arenaHeight -
+          GameConstants.arenaPlayableMargin -
+          size.y * 0.5;
+      position.x = (position.x + knockbackDir.x * invLen).clamp(
+        minBound,
+        maxBoundX,
+      );
+      position.y = (position.y + knockbackDir.y * invLen).clamp(
+        minBound,
+        maxBoundY,
+      );
     }
 
     game.spawnHitParticles(
@@ -257,29 +260,6 @@ class EnemyComponent extends PositionComponent
         size: 4.5,
       );
       game.onEnemyKilledAt(position.x, position.y, scoreValue);
-    }
-  }
-
-  @override
-  void onCollisionStart(
-    Set<Vector2> intersectionPoints,
-    PositionComponent other,
-  ) {
-    super.onCollisionStart(intersectionPoints, other);
-    if (isDead || isVanishing) {
-      return;
-    }
-    if (other is BulletComponent && !other.isEnemyBullet && !other.isConsumed) {
-      takeDamage(
-        other.damage,
-        other.direction,
-        knockbackDistance: other.knockback,
-      );
-      other.applyHitFeedbackAndConsumeOrBounce(
-        hitX: position.x,
-        hitY: position.y,
-        hitEnemy: this,
-      );
     }
   }
 

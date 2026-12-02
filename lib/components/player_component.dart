@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:math' as math;
+
 import 'package:flame/collisions.dart';
 import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
+
 import '../constants.dart';
 import '../game/huit_game.dart';
 import '../models/player_class.dart';
+import '../models/progression.dart';
 import '../models/weapon_config.dart';
 import '../services/audio_settings_service.dart';
 import '../utils/pixel_sprite_cache.dart';
@@ -58,19 +61,14 @@ class _DashAfterimageComponent extends PositionComponent {
   }
 }
 
-enum _PlayerAnimState {
-  idle,
-  walk,
-  dash,
-  hit,
-  death,
-}
+enum _PlayerAnimState { idle, walk, dash, hit, death }
 
 /// Nhân vật người chơi sử dụng SpriteAnimationComponent đã cache (17 frame: idle 4f, walk 6f, dash 2f, hit 1f, death 4f)
 /// và hệ thống 5 vũ khí Strategy riêng (Bút bi, Laptop laser 0.4s, USB nảy tường, Trà sữa hồi máu, Giáo trình cận chiến).
 class PlayerComponent extends PositionComponent
     with CollisionCallbacks, HasGameReference<HuitDeadlineGame> {
   final PlayerClassInfo classInfo;
+  final HeroStats initialStats;
 
   SpriteAnimationComponent? _bodyAnim;
   ActorAnimationBundle? _anims;
@@ -100,6 +98,33 @@ class PlayerComponent extends PositionComponent
   double maxHp;
   int shieldCount = 0;
   static const int maxShieldCount = 2;
+  RunUpgrade? _runUpgrade;
+  RunUpgrade? get runUpgrade => _runUpgrade;
+  double get damageMultiplier =>
+      initialStats.damageMultiplier *
+      (_runUpgrade == RunUpgrade.focus ? 1.15 : 1.0);
+  double get moveSpeed =>
+      initialStats.moveSpeed * (_runUpgrade == RunUpgrade.agility ? 1.08 : 1.0);
+  double get dashCooldownTotal =>
+      initialStats.dashCooldown - (_runUpgrade == RunUpgrade.reflex ? 1 : 0);
+
+  bool applyRunUpgrade(RunUpgrade upgrade) {
+    if (_runUpgrade != null || game.isGameOver || game.isVictory) return false;
+    _runUpgrade = upgrade;
+    if (upgrade == RunUpgrade.vitality) {
+      maxHp += 20;
+      currentHp = math.min(maxHp, currentHp + 20);
+    }
+    if (upgrade == RunUpgrade.reflex) {
+      dashCooldownRemaining = math.min(
+        dashCooldownRemaining,
+        dashCooldownTotal,
+      );
+    }
+    game.dashCooldownTotalNotifier.value = dashCooldownTotal;
+    _syncHud();
+    return true;
+  }
 
   int activeWeaponIndex = 0;
   WeaponConfig get activeWeapon => classInfo.weaponConfigs[activeWeaponIndex];
@@ -136,8 +161,10 @@ class PlayerComponent extends PositionComponent
   PlayerComponent({
     required this.classInfo,
     required super.position,
-  }) : maxHp = classInfo.maxHp,
-       currentHp = classInfo.maxHp,
+    MatchLoadout loadout = const MatchLoadout(),
+  }) : initialStats = loadout.statsFor(classInfo),
+       maxHp = loadout.statsFor(classInfo).maxHp,
+       currentHp = loadout.statsFor(classInfo).maxHp,
        super(
          size: Vector2.all(GameConstants.playerSize),
          anchor: Anchor.center,
@@ -178,9 +205,7 @@ class PlayerComponent extends PositionComponent
         _weaponSprites.add(Sprite(wImg));
       } catch (_) {
         game.images.clear(weapon.flamePath);
-        final fallbackImg = await game.images.load(
-          GameConstants.weaponPenPath,
-        );
+        final fallbackImg = await game.images.load(GameConstants.weaponPenPath);
         _weaponSprites.add(Sprite(fallbackImg));
       }
     }
@@ -197,12 +222,14 @@ class PlayerComponent extends PositionComponent
 
     add(
       CircleHitbox(
+        isSolid: true, // Nhận cả viên đạn nằm hoàn toàn bên trong hitbox.
         radius: (size.x * GameConstants.hitboxRatio) * 0.5,
         anchor: Anchor.center,
         position: Vector2(size.x * 0.5, size.y * 0.5),
       )..collisionType = CollisionType.active,
     );
 
+    game.dashCooldownTotalNotifier.value = dashCooldownTotal;
     _syncHud();
   }
 
@@ -286,7 +313,7 @@ class PlayerComponent extends PositionComponent
     }
 
     _dashTimer = GameConstants.dashDurationSeconds;
-    dashCooldownRemaining = GameConstants.dashCooldownSeconds;
+    dashCooldownRemaining = dashCooldownTotal;
     _afterimageTimer = 0;
     if (_hitAnimTimer <= 0) {
       _setAnimState(_PlayerAnimState.dash);
@@ -345,7 +372,10 @@ class PlayerComponent extends PositionComponent
   }
 
   void takeDamage(double amount) {
-    if (isInvincible || game.isGameOver || game.isVictory) {
+    if (isInvincible ||
+        game.isGameOver ||
+        game.isVictory ||
+        game.isChoosingUpgrade) {
       return;
     }
 
@@ -361,7 +391,9 @@ class PlayerComponent extends PositionComponent
     currentHp = math.max(0.0, currentHp - amount);
     _invincibleTimer = 0.9;
     _hitAnimTimer = 0.12;
-    _setAnimState(currentHp <= 0 ? _PlayerAnimState.death : _PlayerAnimState.hit);
+    _setAnimState(
+      currentHp <= 0 ? _PlayerAnimState.death : _PlayerAnimState.hit,
+    );
     _syncHud();
     game.triggerScreenShake(intensity: 5.5, duration: 0.16);
 
@@ -469,10 +501,7 @@ class PlayerComponent extends PositionComponent
     if (_dashTimer > 0) {
       _dashTimer -= dt;
       final dashStep =
-          classInfo.moveSpeed *
-          GameConstants.dashSpeedMultiplier *
-          coffeeSpeedBoost *
-          dt;
+          moveSpeed * GameConstants.dashSpeedMultiplier * coffeeSpeedBoost * dt;
       position.x += _dashDirection.x * dashStep;
       position.y += _dashDirection.y * dashStep;
 
@@ -489,7 +518,7 @@ class PlayerComponent extends PositionComponent
         );
       }
     } else if (_moveDirection.length2 > 0.001) {
-      final moveStep = classInfo.moveSpeed * coffeeSpeedBoost * dt;
+      final moveStep = moveSpeed * coffeeSpeedBoost * dt;
       position.x += _moveDirection.x * moveStep;
       position.y += _moveDirection.y * moveStep;
     }
@@ -566,7 +595,9 @@ class PlayerComponent extends PositionComponent
 
     _autoAimTimer -= dt;
     if (_autoAimTimer <= 0.0 ||
-        (_cachedEnemyTarget == null && _cachedBossTarget == null && _isShooting)) {
+        (_cachedEnemyTarget == null &&
+            _cachedBossTarget == null &&
+            _isShooting)) {
       _autoAimTimer = GameConstants.autoAimRefreshInterval;
       _selectNearestCachedTarget(maxAimRangeSq);
     }
@@ -658,7 +689,9 @@ class PlayerComponent extends PositionComponent
     final maxBoundX =
         GameConstants.arenaWidth - GameConstants.arenaPlayableMargin - halfSize;
     final maxBoundY =
-        GameConstants.arenaHeight - GameConstants.arenaPlayableMargin - halfSize;
+        GameConstants.arenaHeight -
+        GameConstants.arenaPlayableMargin -
+        halfSize;
     position.x = position.x.clamp(minBound, maxBoundX);
     position.y = position.y.clamp(minBound, maxBoundY);
   }

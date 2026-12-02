@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+
 import 'package:flame/components.dart';
 import 'package:flame/events.dart';
 import 'package:flame/game.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../components/arena_background.dart';
 import '../components/boss_component.dart';
 import '../components/bullet_component.dart';
@@ -16,17 +18,15 @@ import '../components/item_component.dart';
 import '../components/player_component.dart';
 import '../constants.dart';
 import '../models/player_class.dart';
+import '../models/progression.dart';
 import '../models/stage_info.dart';
 import '../models/weapon_config.dart';
 import '../services/stage_progress_service.dart';
+import '../services/progression_service.dart';
 import '../utils/pixel_sprite_cache.dart';
 
 /// Trạng thái kết quả ván chơi
-enum GameMatchResult {
-  playing,
-  victory,
-  gameOver,
-}
+enum GameMatchResult { playing, victory, gameOver }
 
 /// Core FlameGame class tối ưu 60 FPS với bộ SpriteAnimation cache 1 lần
 /// và hệ thống 5 vũ khí Strategy riêng (Bút bi, Laptop laser, USB nảy, Trà sữa hồi máu, Giáo trình cận chiến).
@@ -37,12 +37,33 @@ class HuitDeadlineGame extends FlameGame
   final double survivalDurationSeconds;
   // [TẠM THỜI] Hỗ trợ test Boss nhanh: bật true để vào thẳng pha Boss không cần chờ 5 phút
   final bool quickBossTest;
+  final ProgressionService progression;
+  MatchLoadout _loadout = const MatchLoadout();
+  MatchLoadout get loadout => _loadout;
+  static int _runSequence = 0;
+  String _runId = '${DateTime.now().microsecondsSinceEpoch}-${_runSequence++}';
+
+  Future<bool> banking = Future.value(true);
+  Future<bool> bankCoins() => banking = quickBossTest
+      ? Future.value(true)
+      : progression.bankRun(_runId, coinCount);
   final math.Random _rng = math.Random();
 
   int score = 0;
   int highScore = 0;
   int coinCount = 0;
   int killCount = 0;
+  static const int upgradeKillTarget = 70;
+  bool _upgradeOffered = false;
+  bool _resumeAfterUpgrade = false;
+  bool _uiPausedBeforeUpgrade = false;
+  final ValueNotifier<List<RunUpgrade>> upgradeChoicesNotifier = ValueNotifier(
+    const [],
+  );
+  final ValueNotifier<RunUpgrade?> selectedUpgradeNotifier = ValueNotifier(
+    null,
+  );
+  bool get isChoosingUpgrade => upgradeChoicesNotifier.value.isNotEmpty;
 
   double elapsedSurvivalSeconds = 0.0;
   int _lastDisplayedSurvivalSeconds = -1;
@@ -50,6 +71,7 @@ class HuitDeadlineGame extends FlameGame
   bool _bossSpawned = false;
   double _bossIntroDelayTimer = 0.0;
   double _enemySpawnTimer = 0.8;
+  double _simulationAccumulator = 0.0;
 
   bool isGameOver = false;
   bool isVictory = false;
@@ -58,6 +80,7 @@ class HuitDeadlineGame extends FlameGame
   // Screen shake & reusable camera target vector (dùng setter camera.viewfinder.position = _cameraTarget)
   double _shakeTimer = 0.0;
   double _shakeIntensity = 0.0;
+  double _shakeDuration = 0.0;
   final Vector2 _cameraTarget = Vector2(
     GameConstants.arenaWidth * 0.5,
     GameConstants.arenaHeight * 0.5,
@@ -102,6 +125,9 @@ class HuitDeadlineGame extends FlameGame
   late final ValueNotifier<double> remainingSurvivalSecondsNotifier =
       ValueNotifier(survivalDurationSeconds);
   final ValueNotifier<double> dashCooldownNotifier = ValueNotifier(0.0);
+  final ValueNotifier<double> dashCooldownTotalNotifier = ValueNotifier(
+    GameConstants.dashCooldownSeconds,
+  );
   final ValueNotifier<int> activeWeaponIndexNotifier = ValueNotifier(0);
   final ValueNotifier<int> scoreNotifier = ValueNotifier(0);
   final ValueNotifier<int> coinCountNotifier = ValueNotifier(0);
@@ -132,7 +158,9 @@ class HuitDeadlineGame extends FlameGame
     StageInfo? selectedStage,
     this.survivalDurationSeconds = GameConstants.survivalDurationSeconds,
     this.quickBossTest = false,
-  }) : selectedStage = selectedStage ?? StageInfo.defaultStage;
+    ProgressionService? progression,
+  }) : progression = progression ?? ProgressionService.instance,
+       selectedStage = selectedStage ?? StageInfo.defaultStage;
 
   // --- Sprite Cache Getters ---
   Sprite? get sharedShadowSprite => spriteCache.groundShadowSprite;
@@ -149,6 +177,7 @@ class HuitDeadlineGame extends FlameGame
   @override
   FutureOr<void> onLoad() async {
     await super.onLoad();
+    _loadout = await progression.beginMatch(practice: quickBossTest);
 
     // Đặt tâm camera & mức zoom responsive ngay lập tức trước mọi lệnh async
     camera.viewfinder.anchor = Anchor.center;
@@ -239,6 +268,7 @@ class HuitDeadlineGame extends FlameGame
 
     final playerComp = PlayerComponent(
       classInfo: selectedClass,
+      loadout: _loadout,
       position: spawnPosition,
     );
     _player = playerComp;
@@ -287,8 +317,13 @@ class HuitDeadlineGame extends FlameGame
 
     if (_shakeTimer > 0 && dt > 0) {
       _shakeTimer = math.max(0.0, _shakeTimer - dt);
-      tx += (_rng.nextDouble() * 2 - 1) * _shakeIntensity;
-      ty += (_rng.nextDouble() * 2 - 1) * _shakeIntensity;
+      if (_shakeTimer == 0) {
+        _clearScreenShake();
+      } else {
+        final amplitude = _shakeIntensity * (_shakeTimer / _shakeDuration);
+        tx += (_rng.nextDouble() * 2 - 1) * amplitude;
+        ty += (_rng.nextDouble() * 2 - 1) * amplitude;
+      }
     }
 
     // Kẹp tâm camera theo nửa kích thước khung nhìn thực tế (tính theo zoom hiện tại)
@@ -460,12 +495,7 @@ class HuitDeadlineGame extends FlameGame
     required Color color,
     double radius = 7.0,
   }) {
-    _vfxLayer?.spawnMuzzleFlash(
-      x: x,
-      y: y,
-      color: color,
-      radius: radius,
-    );
+    _vfxLayer?.spawnMuzzleFlash(x: x, y: y, color: color, radius: radius);
   }
 
   void updateChargingOrb({
@@ -474,12 +504,7 @@ class HuitDeadlineGame extends FlameGame
     required double progress,
     required Color color,
   }) {
-    _vfxLayer?.updateChargingOrb(
-      x: x,
-      y: y,
-      progress: progress,
-      color: color,
-    );
+    _vfxLayer?.updateChargingOrb(x: x, y: y, progress: progress, color: color);
   }
 
   void spawnLaserBeam({
@@ -553,6 +578,7 @@ class HuitDeadlineGame extends FlameGame
 
   @override
   void update(double dt) {
+    if (!dt.isFinite || dt < 0) return;
     final sw = _updateStopwatch;
     if (sw != null) {
       sw
@@ -560,21 +586,32 @@ class HuitDeadlineGame extends FlameGame
         ..start();
     }
 
-    // Kẹp dt mỗi bước mô phỏng tối đa 1/30s
-    if (dt > GameConstants.maxDeltaTime * 2.0) {
-      const clampedDt = GameConstants.maxDeltaTime;
-      super.update(clampedDt);
-      _updateGameLogic(clampedDt);
-    } else if (dt > GameConstants.maxDeltaTime) {
-      final halfDt = dt * 0.5;
-      super.update(halfDt);
-      _updateGameLogic(halfDt);
-      super.update(halfDt);
-      _updateGameLogic(halfDt);
-    } else {
-      super.update(dt);
-      _updateGameLogic(dt);
+    // Bước bán cố định: tiêu thụ cả phần lẻ để chuyển động vẫn mượt ở 60/120Hz.
+    // Giới hạn công việc mỗi frame, giữ backlog nhỏ thay vì bỏ dt ở 10-15 FPS.
+    _simulationAccumulator = math.min(
+      _simulationAccumulator + dt,
+      GameConstants.maxCatchUpSeconds,
+    );
+    double simulatedDt = 0;
+    int steps = 0;
+    while (_simulationAccumulator > 0.000000001 &&
+        steps < GameConstants.maxSimulationStepsPerFrame &&
+        !isPausedByUi) {
+      final step = math.min(_simulationAccumulator, GameConstants.maxDeltaTime);
+      super.update(step);
+      _updateGameLogic(step);
+      _simulationAccumulator -= step;
+      simulatedDt += step;
+      steps++;
     }
+    if (steps == 0 && !isPausedByUi) {
+      super.update(0); // Vẫn xử lý mount/remove khi frame đầu có dt=0.
+    }
+    if (isPausedByUi) {
+      _simulationAccumulator = 0;
+    }
+    // Chỉ lấy một mẫu rung mỗi frame hiển thị.
+    _syncCameraToPlayer(simulatedDt);
 
     if (sw != null) {
       sw.stop();
@@ -586,9 +623,6 @@ class HuitDeadlineGame extends FlameGame
   }
 
   void _updateGameLogic(double dt) {
-    // 1. Luôn đồng bộ camera bám vào nhân vật ở mọi frame (kể cả frame đầu vừa vào màn)
-    _syncCameraToPlayer(dt);
-
     if (isPausedByUi || isGameOver || isVictory) {
       return;
     }
@@ -761,30 +795,86 @@ class HuitDeadlineGame extends FlameGame
   }
 
   void setMoveDirection(Vector2 direction) {
+    if (isChoosingUpgrade) return;
     _player?.setMoveDirection(direction);
   }
 
   void setShooting(bool active, {Vector2? aimDirection}) {
+    if (isChoosingUpgrade) return;
     _player?.setShooting(active, aimDirection: aimDirection);
   }
 
   bool triggerDash() {
+    if (isChoosingUpgrade) return false;
     return _player?.triggerDash() ?? false;
   }
 
   void switchWeapon() {
+    if (isChoosingUpgrade) return;
     _player?.switchWeapon();
   }
 
   void triggerScreenShake({double intensity = 6.0, double duration = 0.2}) {
-    _shakeIntensity = math.max(_shakeIntensity, intensity);
+    if (intensity <= 0 || duration <= 0) return;
+    final currentAmplitude = _shakeDuration > 0
+        ? _shakeIntensity * (_shakeTimer / _shakeDuration)
+        : 0.0;
+    _shakeIntensity = math.min(
+      math.max(currentAmplitude, intensity),
+      GameConstants.maxScreenShakeIntensity,
+    );
     _shakeTimer = math.max(_shakeTimer, duration);
+    _shakeDuration = _shakeTimer;
+  }
+
+  void _clearScreenShake() {
+    _shakeTimer = 0;
+    _shakeIntensity = 0;
+    _shakeDuration = 0;
+  }
+
+  @override
+  void pauseEngine() {
+    _simulationAccumulator = 0;
+    super.pauseEngine();
+  }
+
+  @override
+  set paused(bool value) {
+    if (value) _simulationAccumulator = 0;
+    super.paused = value;
+  }
+
+  @override
+  void lifecycleStateChange(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _simulationAccumulator = 0;
+      _clearScreenShake();
+      unawaited(bankCoins());
+    }
+    super.lifecycleStateChange(state);
   }
 
   void onEnemyKilledAt(double x, double y, int points) {
+    if (_isResettingOrDisposing || isGameOver || isVictory) return;
     killCount++;
     killCountNotifier.value = killCount;
     addScore(points);
+
+    if (!_upgradeOffered &&
+        killCount >= upgradeKillTarget &&
+        _player?.isMounted == true) {
+      _upgradeOffered = true;
+      _resumeAfterUpgrade = !paused && !isPausedByUi;
+      _uiPausedBeforeUpgrade = isPausedByUi;
+      clearPlayerInput();
+      isPausedByUi = true;
+      pauseEngine();
+      final options = RunUpgrade.values.toList()..shuffle(_rng);
+      upgradeChoicesNotifier.value = List.unmodifiable(options.take(3));
+    }
 
     final roll = _rng.nextDouble();
     if (roll < 0.26) {
@@ -805,6 +895,29 @@ class HuitDeadlineGame extends FlameGame
 
   void onEnemyKilled(Vector2 dropPosition, int points) {
     onEnemyKilledAt(dropPosition.x, dropPosition.y, points);
+  }
+
+  void clearPlayerInput() {
+    _pressedMoveKeys.clear();
+    _keyboardMoveDir.setZero();
+    _player?.setMoveDirection(Vector2.zero());
+    _player?.setShooting(false);
+  }
+
+  bool chooseRunUpgrade(RunUpgrade upgrade) {
+    if (!upgradeChoicesNotifier.value.contains(upgrade) ||
+        isGameOver ||
+        isVictory ||
+        _player?.isMounted != true) {
+      return false;
+    }
+    if (!_player!.applyRunUpgrade(upgrade)) return false;
+    clearPlayerInput();
+    selectedUpgradeNotifier.value = upgrade;
+    isPausedByUi = _uiPausedBeforeUpgrade;
+    upgradeChoicesNotifier.value = const [];
+    if (_resumeAfterUpgrade) resumeEngine();
+    return true;
   }
 
   void onBossDefeated(Vector2 position) {
@@ -831,6 +944,7 @@ class HuitDeadlineGame extends FlameGame
   }
 
   void addCoinsAndScore({required int coins, required int scoreBonus}) {
+    if (isGameOver || isVictory || _isResettingOrDisposing) return;
     coinCount += coins;
     coinCountNotifier.value = coinCount;
     addScore(scoreBonus);
@@ -856,6 +970,8 @@ class HuitDeadlineGame extends FlameGame
       return;
     }
     isGameOver = true;
+    unawaited(bankCoins());
+    upgradeChoicesNotifier.value = const [];
     matchResultNotifier.value = GameMatchResult.gameOver;
     checkAndSaveHighScore();
   }
@@ -865,6 +981,8 @@ class HuitDeadlineGame extends FlameGame
       return;
     }
     isVictory = true;
+    unawaited(bankCoins());
+    upgradeChoicesNotifier.value = const [];
     addScore(500);
     matchResultNotifier.value = GameMatchResult.victory;
     checkAndSaveHighScore();
@@ -872,7 +990,17 @@ class HuitDeadlineGame extends FlameGame
   }
 
   void resetGame() {
+    unawaited(bankCoins());
+    _runId = '${DateTime.now().microsecondsSinceEpoch}-${_runSequence++}';
+    _loadout = MatchLoadout(
+      penLevel: _loadout.penLevel,
+      armorLevel: _loadout.armorLevel,
+      bootsLevel: _loadout.bootsLevel,
+    );
     _isResettingOrDisposing = true;
+    _simulationAccumulator = 0;
+    _clearScreenShake();
+    lastAvgUpdateMs = 0;
     isGameOver = false;
     isVictory = false;
     isPausedByUi = false;
@@ -885,13 +1013,20 @@ class HuitDeadlineGame extends FlameGame
     score = 0;
     coinCount = 0;
     killCount = 0;
+    _upgradeOffered = false;
+    _resumeAfterUpgrade = false;
+    _uiPausedBeforeUpgrade = false;
+    upgradeChoicesNotifier.value = const [];
+    selectedUpgradeNotifier.value = null;
+    clearPlayerInput();
     _boss = null;
 
-    playerHpNotifier.value = selectedClass.maxHp;
-    playerMaxHpNotifier.value = selectedClass.maxHp;
+    playerHpNotifier.value = _loadout.statsFor(selectedClass).maxHp;
+    playerMaxHpNotifier.value = playerHpNotifier.value;
     shieldCountNotifier.value = 0;
     remainingSurvivalSecondsNotifier.value = survivalDurationSeconds;
     dashCooldownNotifier.value = 0.0;
+    dashCooldownTotalNotifier.value = GameConstants.dashCooldownSeconds;
     activeWeaponIndexNotifier.value = 0;
     scoreNotifier.value = 0;
     coinCountNotifier.value = 0;
@@ -917,6 +1052,7 @@ class HuitDeadlineGame extends FlameGame
     KeyEvent event,
     Set<LogicalKeyboardKey> keysPressed,
   ) {
+    if (isPausedByUi || isChoosingUpgrade) return KeyEventResult.handled;
     final key = event.logicalKey;
     final isMoveKey =
         key == LogicalKeyboardKey.keyW ||
@@ -981,6 +1117,7 @@ class HuitDeadlineGame extends FlameGame
 
   @override
   void onRemove() {
+    unawaited(bankCoins());
     _isResettingOrDisposing = true;
     enemies.clear();
     items.clear();
@@ -993,6 +1130,9 @@ class HuitDeadlineGame extends FlameGame
     shieldCountNotifier.dispose();
     remainingSurvivalSecondsNotifier.dispose();
     dashCooldownNotifier.dispose();
+    dashCooldownTotalNotifier.dispose();
+    upgradeChoicesNotifier.dispose();
+    selectedUpgradeNotifier.dispose();
     activeWeaponIndexNotifier.dispose();
     scoreNotifier.dispose();
     coinCountNotifier.dispose();

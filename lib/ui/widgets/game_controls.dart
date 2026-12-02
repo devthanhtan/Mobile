@@ -1,7 +1,9 @@
 import 'dart:math' as math;
+
 import 'package:flame/components.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
 import '../../constants.dart';
 
 /// Joystick ảo đa điểm tối giản kiểu Soul Knight (góc dưới bên trái)
@@ -178,9 +180,7 @@ class _ShootButtonState extends State<ShootButton> {
     if (dist > 10.0) {
       final maxVisual = _radius * 0.36;
       setState(() {
-        _aimDragOffset = dist > maxVisual
-            ? delta * (maxVisual / dist)
-            : delta;
+        _aimDragOffset = dist > maxVisual ? delta * (maxVisual / dist) : delta;
       });
       _aimScratch.setValues(delta.dx, delta.dy);
       _aimScratch.normalize();
@@ -398,7 +398,8 @@ class _DashButtonState extends State<DashButton> {
 
     return Semantics(
       button: true,
-      label: 'Nút lướt Dash né đòn hồi chiêu 8 giây',
+      label:
+          'Nút lướt Dash né đòn hồi chiêu ${widget.cooldownTotal.ceil()} giây',
       child: Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: (_) {

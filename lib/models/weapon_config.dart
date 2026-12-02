@@ -1,6 +1,8 @@
 import 'dart:math' as math;
+
 import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
+
 import '../components/player_component.dart';
 import '../constants.dart';
 import '../game/huit_game.dart';
@@ -17,12 +19,7 @@ enum WeaponKind {
 }
 
 /// Kiểu hiển thị hoạt ảnh của đạn trong BulletComponent
-enum BulletVisualStyle {
-  standard,
-  penInk,
-  usbShuriken,
-  bobaPearl,
-}
+enum BulletVisualStyle { standard, penInk, usbShuriken, bobaPearl }
 
 /// Cấu hình dữ liệu (Data-Driven) kết hợp Strategy cho từng loại vũ khí.
 /// Kế thừa [WeaponInfo] để giữ tương thích hoàn toàn với toàn bộ HUD/loadout hiện có.
@@ -33,7 +30,8 @@ class WeaponConfig extends WeaponInfo {
   final int pierce; // Số mục tiêu xuyên qua (999 = xuyên toàn bộ)
   final int bounce; // Số lần nảy tường tối đa
   final double knockback; // Lực đẩy lùi quái (px)
-  final double chargeDuration; // Thời gian giữ nút nạp trước khi bắn (Laptop = 0.4s)
+  final double
+  chargeDuration; // Thời gian giữ nút nạp trước khi bắn (Laptop = 0.4s)
   final double healOnHit; // Máu hồi cho người chơi mỗi lần trúng (Trà sữa)
   final double meleeRadius; // Bán kính quét cận chiến (Giáo trình)
   final double meleeArcRadians; // Góc quét cung tròn cận chiến
@@ -41,7 +39,8 @@ class WeaponConfig extends WeaponInfo {
   final Color secondaryColor;
   final int hitParticleCount;
   final bool hitBubbleEffect;
-  final String sfxHook; // Tên file âm thanh riêng (để trống '' nếu chưa có file)
+  final String
+  sfxHook; // Tên file âm thanh riêng (để trống '' nếu chưa có file)
   final WeaponStrategy strategy;
 
   const WeaponConfig({
@@ -68,10 +67,7 @@ class WeaponConfig extends WeaponInfo {
     this.sfxHook = '',
     super.bulletCount = 1,
     super.spreadAngleRadians = 0.0,
-  }) : super(
-         fireCooldown: 1.0 / fireRate,
-         bulletSpeed: speed,
-       );
+  }) : super(fireCooldown: 1.0 / fireRate, bulletSpeed: speed);
 
   // ===========================================================================
   // KHAI BÁO 5 VŨ KHÍ CHUẨN CỦA SINH VIÊN HUIT
@@ -210,12 +206,7 @@ abstract class WeaponStrategy {
     if (!isShooting || !canFireNow) {
       return false;
     }
-    executeFire(
-      player: player,
-      game: game,
-      config: config,
-      aimDir: aimDir,
-    );
+    executeFire(player: player, game: game, config: config, aimDir: aimDir);
     return true;
   }
 
@@ -265,7 +256,7 @@ class PenWeaponStrategy extends WeaponStrategy {
       y: py + aimDir.y * 4.0,
       dirX: aimDir.x,
       dirY: aimDir.y,
-      damage: config.damage * player.classInfo.damageMultiplier,
+      damage: config.damage * player.damageMultiplier,
       speed: config.speed,
       color: config.bulletColor,
       maxDistance: GameConstants.bulletMaxDistance,
@@ -320,12 +311,7 @@ class LaptopLaserWeaponStrategy extends WeaponStrategy {
     }
 
     player.weaponChargeTimer = 0.0;
-    executeFire(
-      player: player,
-      game: game,
-      config: config,
-      aimDir: aimDir,
-    );
+    executeFire(player: player, game: game, config: config, aimDir: aimDir);
     return true;
   }
 
@@ -343,7 +329,7 @@ class LaptopLaserWeaponStrategy extends WeaponStrategy {
     final startY = player.position.y + aimDir.y * 16.0;
     final endX = startX + aimDir.x * laserLength;
     final endY = startY + aimDir.y * laserLength;
-    final finalDamage = config.damage * player.classInfo.damageMultiplier;
+    final finalDamage = config.damage * player.damageMultiplier;
 
     // Hiệu ứng tia laser kéo dài + glow từ pool & giật nhẹ camera
     game.spawnLaserBeam(
@@ -354,7 +340,7 @@ class LaptopLaserWeaponStrategy extends WeaponStrategy {
       coreColor: config.secondaryColor,
       glowColor: config.bulletColor,
     );
-    game.triggerScreenShake(intensity: 4.5, duration: 0.12);
+    game.triggerScreenShake(intensity: 2.0, duration: 0.12);
 
     final abx = endX - startX;
     final aby = endY - startY;
@@ -460,7 +446,7 @@ class UsbShurikenWeaponStrategy extends WeaponStrategy {
       y: py + aimDir.y * 4.0,
       dirX: aimDir.x,
       dirY: aimDir.y,
-      damage: config.damage * player.classInfo.damageMultiplier,
+      damage: config.damage * player.damageMultiplier,
       speed: config.speed,
       color: config.bulletColor,
       maxDistance: GameConstants.bulletMaxDistance * 1.45,
@@ -501,7 +487,7 @@ class BobaWeaponStrategy extends WeaponStrategy {
       y: py + aimDir.y * 4.0,
       dirX: aimDir.x,
       dirY: aimDir.y,
-      damage: config.damage * player.classInfo.damageMultiplier,
+      damage: config.damage * player.damageMultiplier,
       speed: config.speed,
       color: config.bulletColor,
       maxDistance: GameConstants.bulletMaxDistance,
@@ -531,7 +517,7 @@ class TextbookMeleeWeaponStrategy extends WeaponStrategy {
     final px = player.position.x;
     final py = player.position.y;
     final centerAngle = math.atan2(aimDir.y, aimDir.x);
-    final finalDamage = config.damage * player.classInfo.damageMultiplier;
+    final finalDamage = config.damage * player.damageMultiplier;
     final radius = config.meleeRadius;
     final minCos = math.cos(config.meleeArcRadians * 0.5);
 
@@ -581,8 +567,7 @@ class TextbookMeleeWeaponStrategy extends WeaponStrategy {
       final dx = boss.position.x - px;
       final dy = boss.position.y - py;
       final distSq = dx * dx + dy * dy;
-      final maxR =
-          radius + (boss.size.x * GameConstants.bossHitboxRatio) * 0.5;
+      final maxR = radius + (boss.size.x * GameConstants.bossHitboxRatio) * 0.5;
       if (distSq <= maxR * maxR) {
         boss.takeDamage(finalDamage);
       }

@@ -1,3 +1,5 @@
+import 'dart:ui' show FramePhase;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -14,6 +16,10 @@ class FpsSnapshot {
   final int enemyCount;
   final int bulletCount;
   final int particleCount;
+  final double p95FrameMs;
+  final double maxFrameMs;
+  final int lateFrames;
+  final int sampledFrames;
 
   const FpsSnapshot({
     this.fps = 60.0,
@@ -24,7 +30,79 @@ class FpsSnapshot {
     this.enemyCount = 0,
     this.bulletCount = 0,
     this.particleCount = 0,
+    this.p95FrameMs = 0,
+    this.maxFrameMs = 0,
+    this.lateFrames = 0,
+    this.sampledFrames = 0,
   });
+}
+
+/// Đo nhịp giữa các frame thực, độc lập với tổng độ trễ build + raster.
+class FrameTimingWindow {
+  static const int capacity = 120;
+  final _intervals = List<double>.filled(capacity, 0);
+  final _builds = List<double>.filled(capacity, 0);
+  final _rasters = List<double>.filled(capacity, 0);
+  final _late = List<bool>.filled(capacity, false);
+  int? _lastVsyncUs;
+  int _cursor = 0;
+  int _count = 0;
+
+  void reset() {
+    _lastVsyncUs = null;
+    _cursor = _count = 0;
+  }
+
+  void add(FrameTiming timing, {double frameBudgetMs = 1000 / 60}) {
+    final vsyncUs = timing.timestampInMicroseconds(FramePhase.vsyncStart);
+    final previous = _lastVsyncUs;
+    if (previous != null && vsyncUs <= previous) return;
+    _lastVsyncUs = vsyncUs;
+    if (previous == null) return;
+    final intervalMs = (vsyncUs - previous) / 1000;
+    final buildMs = timing.buildDuration.inMicroseconds / 1000;
+    final rasterMs = timing.rasterDuration.inMicroseconds / 1000;
+    _intervals[_cursor] = intervalMs;
+    _builds[_cursor] = buildMs;
+    _rasters[_cursor] = rasterMs;
+    _late[_cursor] =
+        intervalMs > frameBudgetMs * 1.5 ||
+        buildMs > frameBudgetMs ||
+        rasterMs > frameBudgetMs;
+    _cursor = (_cursor + 1) % capacity;
+    if (_count < capacity) _count++;
+  }
+
+  FpsSnapshot snapshot({
+    double gameUpdateMs = 0,
+    int enemyCount = 0,
+    int bulletCount = 0,
+    int particleCount = 0,
+  }) {
+    double totalInterval = 0, totalBuild = 0, totalRaster = 0;
+    int lateFrames = 0;
+    for (var i = 0; i < _count; i++) {
+      totalInterval += _intervals[i];
+      totalBuild += _builds[i];
+      totalRaster += _rasters[i];
+      if (_late[i]) lateFrames++;
+    }
+    final sorted = _intervals.take(_count).toList()..sort();
+    return FpsSnapshot(
+      fps: totalInterval > 0 ? 1000 * _count / totalInterval : 0,
+      frameTimeMs: _count > 0 ? totalInterval / _count : 0,
+      buildTimeMs: _count > 0 ? totalBuild / _count : 0,
+      rasterTimeMs: _count > 0 ? totalRaster / _count : 0,
+      gameUpdateMs: gameUpdateMs,
+      enemyCount: enemyCount,
+      bulletCount: bulletCount,
+      particleCount: particleCount,
+      p95FrameMs: sorted.isEmpty ? 0 : sorted[(_count * .95).ceil() - 1],
+      maxFrameMs: sorted.isEmpty ? 0 : sorted.last,
+      lateFrames: lateFrames,
+      sampledFrames: _count,
+    );
+  }
 }
 
 /// Overlay đo FPS & frame time — CHỈ hoạt động khi kDebugMode, kProfileMode
@@ -41,18 +119,13 @@ class FpsOverlayWidget extends StatefulWidget {
   State<FpsOverlayWidget> createState() => _FpsOverlayWidgetState();
 }
 
-class _FpsOverlayWidgetState extends State<FpsOverlayWidget> {
+class _FpsOverlayWidgetState extends State<FpsOverlayWidget>
+    with WidgetsBindingObserver {
   final ValueNotifier<FpsSnapshot> _snapshotNotifier = ValueNotifier(
     const FpsSnapshot(),
   );
 
-  // Bộ đệm vòng trung bình trượt 30 khung hình gần nhất
-  static const int _sampleCapacity = 30;
-  final List<double> _totalMsSamples = List<double>.filled(_sampleCapacity, 16.6);
-  final List<double> _buildMsSamples = List<double>.filled(_sampleCapacity, 0.0);
-  final List<double> _rasterMsSamples = List<double>.filled(_sampleCapacity, 0.0);
-  int _sampleIndex = 0;
-  int _sampleCount = 0;
+  final _window = FrameTimingWindow();
   int _lastPublishMs = 0;
 
   @override
@@ -60,6 +133,7 @@ class _FpsOverlayWidgetState extends State<FpsOverlayWidget> {
     super.initState();
     if (FpsOverlayWidget.isEnabled) {
       SchedulerBinding.instance.addTimingsCallback(_onFrameTimings);
+      WidgetsBinding.instance.addObserver(this);
     }
   }
 
@@ -67,44 +141,24 @@ class _FpsOverlayWidgetState extends State<FpsOverlayWidget> {
     if (!mounted || timings.isEmpty) {
       return;
     }
+    if (widget.game.paused) {
+      _window.reset();
+      return;
+    }
+    final refreshRate = View.of(context).display.refreshRate;
+    final budgetMs = 1000 / (refreshRate > 0 ? refreshRate : 60);
     for (final timing in timings) {
-      final totalMs = timing.totalSpan.inMicroseconds / 1000.0;
-      final buildMs = timing.buildDuration.inMicroseconds / 1000.0;
-      final rasterMs = timing.rasterDuration.inMicroseconds / 1000.0;
-      _totalMsSamples[_sampleIndex] = totalMs;
-      _buildMsSamples[_sampleIndex] = buildMs;
-      _rasterMsSamples[_sampleIndex] = rasterMs;
-      _sampleIndex = (_sampleIndex + 1) % _sampleCapacity;
-      if (_sampleCount < _sampleCapacity) {
-        _sampleCount++;
-      }
+      _window.add(timing, frameBudgetMs: budgetMs);
     }
 
     // Chỉ cập nhật UI mỗi 500ms (2 Hz) để không gây rebuild 60 lần/giây
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    if (nowMs - _lastPublishMs < 500 || _sampleCount == 0) {
+    if (nowMs - _lastPublishMs < 500) {
       return;
     }
     _lastPublishMs = nowMs;
 
-    double sumTotal = 0;
-    double sumBuild = 0;
-    double sumRaster = 0;
-    for (int i = 0; i < _sampleCount; i++) {
-      sumTotal += _totalMsSamples[i];
-      sumBuild += _buildMsSamples[i];
-      sumRaster += _rasterMsSamples[i];
-    }
-    final avgTotal = sumTotal / _sampleCount;
-    final avgBuild = sumBuild / _sampleCount;
-    final avgRaster = sumRaster / _sampleCount;
-    final fps = avgTotal > 0.1 ? (1000.0 / avgTotal).clamp(0.0, 120.0) : 60.0;
-
-    _snapshotNotifier.value = FpsSnapshot(
-      fps: fps,
-      frameTimeMs: avgTotal,
-      buildTimeMs: avgBuild,
-      rasterTimeMs: avgRaster,
+    _snapshotNotifier.value = _window.snapshot(
       gameUpdateMs: widget.game.lastAvgUpdateMs,
       enemyCount: widget.game.enemies.length,
       bulletCount: widget.game.activeBullets.length,
@@ -113,9 +167,16 @@ class _FpsOverlayWidgetState extends State<FpsOverlayWidget> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _window.reset();
+    _lastPublishMs = 0;
+  }
+
+  @override
   void dispose() {
     if (FpsOverlayWidget.isEnabled) {
       SchedulerBinding.instance.removeTimingsCallback(_onFrameTimings);
+      WidgetsBinding.instance.removeObserver(this);
     }
     _snapshotNotifier.dispose();
     super.dispose();
@@ -148,6 +209,9 @@ class _FpsOverlayWidgetState extends State<FpsOverlayWidget> {
               child: Text(
                 'FPS ${s.fps.toStringAsFixed(0)} | '
                 '${s.frameTimeMs.toStringAsFixed(1)}ms '
+                'p95:${s.p95FrameMs.toStringAsFixed(1)} '
+                'max:${s.maxFrameMs.toStringAsFixed(1)} '
+                'late:${s.lateFrames}/${s.sampledFrames}\n'
                 '(U:${s.buildTimeMs.toStringAsFixed(1)} '
                 'R:${s.rasterTimeMs.toStringAsFixed(1)} '
                 'G:${s.gameUpdateMs.toStringAsFixed(1)}) | '

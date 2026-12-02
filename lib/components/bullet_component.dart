@@ -75,6 +75,10 @@ class BulletComponent extends PositionComponent
 
   bool get isConsumed => _hasHit;
 
+  // Người chơi dùng swept-check; đạn quái chỉ cần gặp hitbox active của người chơi.
+  CollisionType get _collisionType =>
+      isEnemyBullet ? CollisionType.passive : CollisionType.inactive;
+
   void _syncPaints() {
     _outerGlowPaint.color = color.withValues(alpha: 0.34);
     _bodyPaint.color = color;
@@ -131,7 +135,7 @@ class BulletComponent extends PositionComponent
     if (_hitbox != null) {
       _hitbox!.radius = diameter * 0.45;
       _hitbox!.position.setValues(bulletRadius, bulletRadius);
-      _hitbox!.collisionType = CollisionType.active;
+      _hitbox!.collisionType = _collisionType;
     }
 
     _traveledDistance = 0;
@@ -147,6 +151,7 @@ class BulletComponent extends PositionComponent
       return;
     }
     _hasHit = true;
+    _hitbox?.collisionType = CollisionType.inactive;
     removeFromParent();
   }
 
@@ -213,7 +218,7 @@ class BulletComponent extends PositionComponent
       radius: size.x * 0.45,
       anchor: Anchor.center,
       position: Vector2(size.x * 0.5, size.y * 0.5),
-    )..collisionType = CollisionType.active;
+    )..collisionType = _collisionType;
     add(_hitbox!);
   }
 
@@ -267,23 +272,43 @@ class BulletComponent extends PositionComponent
         canvas.translate(center.dx, center.dy);
         canvas.rotate(frame * (math.pi * 0.5));
         canvas.drawRect(
-          Rect.fromCenter(center: Offset.zero, width: r * 1.9, height: r * 0.75),
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: r * 1.9,
+            height: r * 0.75,
+          ),
           _outlinePaint,
         );
         canvas.drawRect(
-          Rect.fromCenter(center: Offset.zero, width: r * 0.75, height: r * 1.9),
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: r * 0.75,
+            height: r * 1.9,
+          ),
           _outlinePaint,
         );
         canvas.drawRect(
-          Rect.fromCenter(center: Offset.zero, width: r * 1.6, height: r * 0.52),
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: r * 1.6,
+            height: r * 0.52,
+          ),
           _bodyPaint,
         );
         canvas.drawRect(
-          Rect.fromCenter(center: Offset.zero, width: r * 0.52, height: r * 1.6),
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: r * 0.52,
+            height: r * 1.6,
+          ),
           _bodyPaint,
         );
         canvas.drawRect(
-          Rect.fromCenter(center: Offset.zero, width: r * 0.45, height: r * 0.45),
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: r * 0.45,
+            height: r * 0.45,
+          ),
           _corePaint,
         );
         canvas.restore();
@@ -296,7 +321,10 @@ class BulletComponent extends PositionComponent
         canvas.drawCircle(pearlCenter, radius * 0.85, _outlinePaint);
         canvas.drawCircle(pearlCenter, radius * 0.70, _bodyPaint);
         canvas.drawCircle(
-          Offset(pearlCenter.dx - radius * 0.22, pearlCenter.dy - radius * 0.22),
+          Offset(
+            pearlCenter.dx - radius * 0.22,
+            pearlCenter.dy - radius * 0.22,
+          ),
           radius * 0.24,
           _corePaint,
         );

@@ -1,16 +1,21 @@
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../constants.dart';
 import '../game/lobby_game.dart';
 import '../models/player_class.dart';
+import '../models/progression.dart';
 import '../models/stage_info.dart';
 import '../services/audio_settings_service.dart';
 import '../services/stage_progress_service.dart';
+import '../services/progression_service.dart';
 import 'game_screen.dart';
 import 'widgets/audio_settings_dialog.dart';
 import 'widgets/game_controls.dart';
+import 'widgets/game_help_dialog.dart';
 import 'widgets/stage_map_dialog.dart';
+import 'widgets/workshop_dialog.dart';
 
 /// Màn hình Sảnh chờ tương tác kiểu Soul Knight:
 /// đi tới chỗ đồng đội để đổi nhân vật & đi vào cổng mở bản đồ chọn màn
@@ -42,6 +47,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
     _loadHighScore();
     AudioSettingsService.instance.ensureBgmPlaying();
     StageProgressService.instance.init();
+    ProgressionService.instance.init();
   }
 
   Future<void> _loadHighScore() async {
@@ -56,67 +62,85 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
     } catch (_) {}
   }
 
-  Future<void> _openStageMapSelector() async {
+  Future<void> _openStageMapSelector() =>
+      _openStagePicker(quickBossTest: false);
+
+  Future<void> _openQuickBossTestPicker() =>
+      _openStagePicker(quickBossTest: true);
+
+  Future<void> _openStagePicker({required bool quickBossTest}) async {
     if (_isMapOpen || !mounted) {
       return;
     }
     _isMapOpen = true;
-    AudioSettingsService.instance.playUiClick();
-
-    final chosenStage = await StageMapDialog.show(
-      context,
-      selectedClass: _lobbyGame.selectedClass,
-      initialStage: _lastSelectedStage,
-    );
-
-    _isMapOpen = false;
-    _lobbyGame.clearPortalTriggerCooldown();
-
-    if (chosenStage != null && mounted) {
-      _lastSelectedStage = chosenStage;
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => GameScreen(
-            selectedClass: _lobbyGame.selectedClass,
-            selectedStage: chosenStage,
+    final wasPaused = _lobbyGame.paused;
+    _lobbyGame.setMoveDirection(Vector2.zero());
+    _lobbyGame.pauseEngine();
+    try {
+      AudioSettingsService.instance.playUiClick();
+      final chosenStage = quickBossTest
+          ? await _QuickBossTestDialog.show(context)
+          : await StageMapDialog.show(
+              context,
+              selectedClass: _lobbyGame.selectedClass,
+              initialStage: _lastSelectedStage,
+            );
+      if (chosenStage != null && mounted) {
+        _lastSelectedStage = chosenStage;
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => GameScreen(
+              selectedClass: _lobbyGame.selectedClass,
+              selectedStage: chosenStage,
+              quickBossTest: quickBossTest,
+            ),
           ),
-        ),
-      );
-      _loadHighScore();
+        );
+        if (mounted) _loadHighScore();
+      }
+    } finally {
+      if (mounted) {
+        _isMapOpen = false;
+        _lobbyGame.clearPortalTriggerCooldown();
+        _lobbyGame.clearBossTestTriggerCooldown();
+        _lobbyGame.setMoveDirection(Vector2.zero());
+        if (!wasPaused && ModalRoute.of(context)?.isCurrent == true) {
+          _lobbyGame.resumeEngine();
+        }
+      }
     }
   }
 
-  // [TẠM THỜI] Khu vực test Boss nhanh: mở hộp thoại chọn 1 trong 4 Boss để đấu ngay
-  Future<void> _openQuickBossTestPicker() async {
-    if (_isMapOpen || !mounted) {
-      return;
-    }
+  Future<void> _openAudioSettings() =>
+      _withLobbyPaused(() => AudioSettingsDialog.show(context));
+
+  Future<void> _openHelp() => _withLobbyPaused(() async {
+    await GameHelpDialog.show(context);
+    return null;
+  });
+
+  Future<void> _openWorkshop() => _withLobbyPaused(() async {
+    await WorkshopDialog.show(context, _lobbyGame.selectedClass);
+    return null;
+  });
+
+  Future<void> _withLobbyPaused(Future<SettingsAction?> Function() open) async {
+    if (_isMapOpen || !mounted) return;
     _isMapOpen = true;
+    final wasPaused = _lobbyGame.paused;
+    _lobbyGame.setMoveDirection(Vector2.zero());
+    _lobbyGame.pauseEngine();
     AudioSettingsService.instance.playUiClick();
-
-    final chosenStage = await _QuickBossTestDialog.show(context);
-
-    _isMapOpen = false;
-    _lobbyGame.clearBossTestTriggerCooldown();
-
-    if (chosenStage != null && mounted) {
-      _lastSelectedStage = chosenStage;
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => GameScreen(
-            selectedClass: _lobbyGame.selectedClass,
-            selectedStage: chosenStage,
-            quickBossTest: true,
-          ),
-        ),
-      );
-      _loadHighScore();
+    SettingsAction? action;
+    try {
+      action = await open();
+    } finally {
+      _isMapOpen = false;
+      if (mounted && action == null && !wasPaused) {
+        _lobbyGame.setMoveDirection(Vector2.zero());
+        _lobbyGame.resumeEngine();
+      }
     }
-  }
-
-  void _openAudioSettings() {
-    AudioSettingsService.instance.playUiClick();
-    AudioSettingsDialog.show(context);
   }
 
   @override
@@ -150,10 +174,15 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
                       child: ValueListenableBuilder<PlayerClassInfo>(
                         valueListenable: _lobbyGame.selectedClassNotifier,
                         builder: (context, hero, _) {
-                          return _HeroProfileCard(
-                            hero: hero,
-                            highScore: _highScore,
-                            isCompact: isCompact,
+                          return ListenableBuilder(
+                            listenable: ProgressionService.instance,
+                            builder: (context, _) => _HeroProfileCard(
+                              hero: hero,
+                              stats: ProgressionService.instance.loadout
+                                  .statsFor(hero),
+                              highScore: _highScore,
+                              isCompact: isCompact,
+                            ),
                           );
                         },
                       ),
@@ -183,9 +212,53 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
                         onOpenBossTest: _openQuickBossTestPicker,
                         onOpenStageMap: _openStageMapSelector,
                         onOpenAudioSettings: _openAudioSettings,
+                        onOpenHelp: _openHelp,
                       ),
                     ),
                   ],
+                ),
+              ),
+            ),
+          ),
+
+          SafeArea(
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  right: isCompact ? 12 : 24,
+                  top: isCompact ? 90 : 82,
+                ),
+                child: ListenableBuilder(
+                  listenable: ProgressionService.instance,
+                  builder: (context, _) => OutlinedButton.icon(
+                    key: const Key('lobby_workshop_button'),
+                    onPressed: _openWorkshop,
+                    style: OutlinedButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      backgroundColor: GameConstants.hudSurfaceColor,
+                      foregroundColor: GameConstants.pixelGold,
+                      side: const BorderSide(
+                        color: GameConstants.pixelGold,
+                        width: 2,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
+                    ),
+                    icon: const Icon(Icons.storefront_rounded),
+                    label: Text(
+                      'CỬA HÀNG\n${ProgressionService.instance.coins} xu',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -247,11 +320,13 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
 /// Avatar pixel, tên class, khoa, 3 chỉ số nhanh (HP / TĐ / ST), 2 vũ khí và Kỷ lục
 class _HeroProfileCard extends StatelessWidget {
   final PlayerClassInfo hero;
+  final HeroStats stats;
   final int highScore;
   final bool isCompact;
 
   const _HeroProfileCard({
     required this.hero,
+    required this.stats,
     required this.highScore,
     required this.isCompact,
   });
@@ -398,19 +473,19 @@ class _HeroProfileCard extends StatelessWidget {
                       children: [
                         _buildStatChip(
                           icon: Icons.favorite_rounded,
-                          text: 'HP ${hero.maxHp.toInt()}',
+                          text: 'HP ${stats.maxHp.toInt()}',
                           color: GameConstants.pixelEmerald,
                         ),
                         const SizedBox(width: 4),
                         _buildStatChip(
                           icon: Icons.speed_rounded,
-                          text: 'TĐ ${hero.moveSpeed.toInt()}',
+                          text: 'TĐ ${stats.moveSpeed.toInt()}',
                           color: GameConstants.pixelCyan,
                         ),
                         const SizedBox(width: 4),
                         _buildStatChip(
                           icon: Icons.local_fire_department_rounded,
-                          text: 'ST ${(hero.damageMultiplier * 100).round()}%',
+                          text: 'ST ${(stats.damageMultiplier * 100).round()}%',
                           color: GameConstants.pixelOrange,
                         ),
                       ],
@@ -450,10 +525,7 @@ class _HeroProfileCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: GameConstants.pixelPanelDark,
         borderRadius: BorderRadius.circular(GameConstants.hudBarCornerRadius),
-        border: Border.all(
-          color: color.withValues(alpha: 0.45),
-          width: 1,
-        ),
+        border: Border.all(color: color.withValues(alpha: 0.45), width: 1),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -526,10 +598,7 @@ class _LobbyContextBanner extends StatelessWidget {
   final LobbyInteractionTarget target;
   final bool isCompact;
 
-  const _LobbyContextBanner({
-    required this.target,
-    required this.isCompact,
-  });
+  const _LobbyContextBanner({required this.target, required this.isCompact});
 
   @override
   Widget build(BuildContext context) {
@@ -744,12 +813,14 @@ class _LobbyTopActions extends StatelessWidget {
   final VoidCallback onOpenBossTest;
   final VoidCallback onOpenStageMap;
   final VoidCallback onOpenAudioSettings;
+  final VoidCallback onOpenHelp;
 
   const _LobbyTopActions({
     required this.isCompact,
     required this.onOpenBossTest,
     required this.onOpenStageMap,
     required this.onOpenAudioSettings,
+    required this.onOpenHelp,
   });
 
   @override
@@ -759,7 +830,43 @@ class _LobbyTopActions extends StatelessWidget {
         GameConstants.hudMinTouchTarget + GameConstants.hudBorderWidth * 2;
     final buttonGap = isCompact ? 5.0 : 8.0;
 
+    Widget utility(
+      Key key,
+      IconData icon,
+      String tooltip,
+      VoidCallback onTap,
+    ) => Container(
+      width: outerButtonSize,
+      height: outerButtonSize,
+      decoration: GameConstants.hudPixelBoxDecoration(
+        color: GameConstants.hudSurfaceColor,
+        borderColor: GameConstants.cardBorderColor,
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: IconButton(
+          key: key,
+          tooltip: tooltip,
+          onPressed: onTap,
+          icon: Icon(icon, color: GameConstants.hudTextPrimaryColor, size: 22),
+        ),
+      ),
+    );
+    final settings = utility(
+      const Key('lobby_audio_settings_button'),
+      Icons.settings_rounded,
+      'Cài đặt',
+      onOpenAudioSettings,
+    );
+    final help = utility(
+      const Key('lobby_help_button'),
+      Icons.help_outline_rounded,
+      'Hướng dẫn chơi',
+      onOpenHelp,
+    );
+
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         // [TẠM THỜI] Khu vực test Boss nhanh: nút chọn thẳng 4 Boss (>= 48dp)
@@ -858,28 +965,24 @@ class _LobbyTopActions extends StatelessWidget {
         ),
         SizedBox(width: buttonGap),
 
-        // Nút Cài đặt âm thanh góc trên phải (vùng chạm >= 48x48dp)
-        Container(
-          width: outerButtonSize,
-          height: outerButtonSize,
-          decoration: GameConstants.hudPixelBoxDecoration(
-            color: GameConstants.hudSurfaceColor,
-            borderColor: GameConstants.cardBorderColor,
+        if (isCompact)
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              settings,
+              SizedBox(height: buttonGap),
+              help,
+            ],
+          )
+        else
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              help,
+              SizedBox(width: buttonGap),
+              settings,
+            ],
           ),
-          child: Material(
-            color: Colors.transparent,
-            child: IconButton(
-              key: const Key('lobby_audio_settings_button'),
-              tooltip: 'Cài đặt âm thanh',
-              onPressed: onOpenAudioSettings,
-              icon: const Icon(
-                Icons.settings_rounded,
-                color: GameConstants.hudTextPrimaryColor,
-                size: 22,
-              ),
-            ),
-          ),
-        ),
       ],
     );
   }
@@ -980,7 +1083,9 @@ class _LobbyInteractButtonState extends State<_LobbyInteractButton> {
             decoration: GameConstants.hudPixelBoxDecoration(
               color: bgColor,
               borderColor: borderColor,
-              borderWidth: target.hasTarget ? 2.5 : GameConstants.hudBorderWidth,
+              borderWidth: target.hasTarget
+                  ? 2.5
+                  : GameConstants.hudBorderWidth,
               borderRadius: GameConstants.hudModalCornerRadius,
             ),
             child: Container(
