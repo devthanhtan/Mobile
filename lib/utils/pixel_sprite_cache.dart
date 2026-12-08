@@ -239,6 +239,7 @@ class PixelSpriteCache {
       DropItemType.noodle: GameConstants.itemNoodlePath,
       DropItemType.shield: GameConstants.itemShieldPath,
       DropItemType.coin: GameConstants.itemCoinPath,
+      DropItemType.trainingPoint: GameConstants.itemTrainingPointPath,
     };
 
     for (final entry in configs.entries) {

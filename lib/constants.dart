@@ -49,8 +49,8 @@ class GameConstants {
   static const double minCameraZoom = 0.92;
   static const double maxCameraZoom = 1.85;
 
-  /// Thông số thời gian sinh tồn 5 phút (300 giây) trước khi Boss xuất hiện
-  static const double survivalDurationSeconds = 300.0;
+  /// Thông số thời gian sinh tồn 2 phút (120 giây) trước khi Boss xuất hiện
+  static const double survivalDurationSeconds = 120.0;
 
   /// Thông số kỹ năng Dash (Lướt) hồi chiêu 8 giây
   static const double dashCooldownSeconds = 8.0;
@@ -101,6 +101,12 @@ class GameConstants {
   static const String loadingBgAsset = 'assets/images/ui/loading_bg.png';
   static const String lobbyBgAsset = 'assets/images/ui/lobby_bg.png';
   static const String lobbyFlameBgPath = 'ui/lobby_bg.png';
+  static const String cutsceneIntro1Asset =
+      'assets/images/ui/cutscene_intro_1.png';
+  static const String cutsceneIntro2Asset =
+      'assets/images/ui/cutscene_intro_2.png';
+  static const String cutsceneOutroAsset = 'assets/images/ui/cutscene_outro.png';
+  static const String portalGateSheetPath = 'ui/portal_gate_sheet.png';
 
   // --- Audio Filenames (relative to assets/audio/) ---
   static const String bgmThemeAudio = 'bgm_theme.wav';
@@ -109,10 +115,11 @@ class GameConstants {
   static const String sfxUiAudio = 'sfx_ui.wav';
 
   // --- Asset Paths Relative to assets/images/ (for Flame Images) ---
-  // Player
+  // Player & NPC
   static const String playerITPath = 'player/player_it.png';
   static const String playerFoodPath = 'player/player_food.png';
   static const String playerEcoPath = 'player/player_eco.png';
+  static const String npcAdvisorPath = 'player/npc_advisor.png';
 
   // Enemy & Bosses
   static const String enemyDeadlinePath = 'enemy/enemy_deadline.png';
@@ -128,6 +135,8 @@ class GameConstants {
   static const String itemNoodlePath = 'item/item_noodle.png';
   static const String itemShieldPath = 'item/item_shield.png';
   static const String itemCoinPath = 'item/item_coin.png';
+  static const String itemTrainingPointPath = 'item/item_training_point.png';
+  static const String itemBackpackPath = 'item/item_backpack.png';
 
   // Weapon
   static const String weaponPenPath = 'weapon/weapon_pen.png';

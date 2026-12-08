@@ -28,6 +28,12 @@ class ProgressionService extends ChangeNotifier {
   String? lastError;
 
   int get coins => _number(_data['coins']);
+  int get trainingPoints => _number(_data['trainingPoints']);
+  bool hasTrainingPerk(TrainingPerk perk) =>
+      (_data['trainingPerks'] as List? ?? []).contains(perk.name);
+  List<TrainingPerk> get ownedTrainingPerks => List.unmodifiable(
+    TrainingPerk.values.where(hasTrainingPerk),
+  );
   int level(Equipment item) =>
       _number((_data['levels'] as Map?)?[item.name]).clamp(0, 3);
   bool equipped(Equipment item) =>
@@ -101,7 +107,21 @@ class ProgressionService extends ChangeNotifier {
     armorLevel: equipped(Equipment.armor) ? level(Equipment.armor) : 0,
     bootsLevel: equipped(Equipment.boots) ? level(Equipment.boots) : 0,
     buffs: preparedBuffs,
+    trainingPerks: ownedTrainingPerks,
   );
+
+  Future<bool> buyTrainingPerk(TrainingPerk perk) => _serial(() async {
+    if (hasTrainingPerk(perk) || trainingPoints < perk.trainingCost) {
+      return false;
+    }
+    final perks = List<String>.from(_data['trainingPerks'] as List? ?? []);
+    perks.add(perk.name);
+    return _save({
+      ..._data,
+      'trainingPoints': trainingPoints - perk.trainingCost,
+      'trainingPerks': perks,
+    });
+  });
 
   Future<bool> buyOrUpgrade(Equipment item) => _serial(() async {
     final owned = level(item);
@@ -159,6 +179,7 @@ class ProgressionService extends ChangeNotifier {
         penLevel: snapshot.penLevel,
         armorLevel: snapshot.armorLevel,
         bootsLevel: snapshot.bootsLevel,
+        trainingPerks: snapshot.trainingPerks,
       );
     }
     if (snapshot.buffs.isEmpty) return snapshot;
@@ -169,17 +190,35 @@ class ProgressionService extends ChangeNotifier {
   });
 
   /// Cumulative checkpoints make death, back, lifecycle and dispose idempotent.
-  Future<bool> bankRun(String runId, int total) {
-    if (total <= 0) return Future.value(true);
+  Future<bool> bankRun(String runId, int total, {int trainingTotal = 0}) {
+    if (total <= 0 && trainingTotal <= 0) return Future.value(true);
     return _serial(() async {
       final runs = Map<String, dynamic>.from(_data['runs'] as Map? ?? {});
+      final tRuns = Map<String, dynamic>.from(
+        _data['trainingRuns'] as Map? ?? {},
+      );
       final previous = _number(runs[runId]);
-      if (total <= previous) return true;
-      runs[runId] = total;
+      final prevTraining = _number(tRuns[runId]);
+      final coinDelta = total > previous ? total - previous : 0;
+      final trainingDelta = trainingTotal > prevTraining
+          ? trainingTotal - prevTraining
+          : 0;
+      if (coinDelta == 0 && trainingDelta == 0) return true;
+      if (coinDelta > 0) runs[runId] = total;
+      if (trainingDelta > 0) tRuns[runId] = trainingTotal;
       while (runs.length > 32) {
         runs.remove(runs.keys.first);
       }
-      return _save({..._data, 'coins': coins + total - previous, 'runs': runs});
+      while (tRuns.length > 32) {
+        tRuns.remove(tRuns.keys.first);
+      }
+      return _save({
+        ..._data,
+        'coins': coins + coinDelta,
+        'trainingPoints': trainingPoints + trainingDelta,
+        'runs': runs,
+        'trainingRuns': tRuns,
+      });
     });
   }
 }

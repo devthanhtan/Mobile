@@ -3,10 +3,10 @@ import 'package:flutter/material.dart';
 import '../constants.dart';
 import '../models/player_class.dart';
 import '../models/progression.dart';
-import '../models/stage_info.dart';
 import '../services/audio_settings_service.dart';
 import '../services/progression_service.dart';
 import '../services/stage_progress_service.dart';
+import 'cutscene_screen.dart';
 import 'main_menu_screen.dart';
 import 'widgets/audio_settings_dialog.dart';
 import 'widgets/game_help_dialog.dart';
@@ -48,13 +48,11 @@ class _SplashScreenState extends State<SplashScreen> {
     final audio = AudioSettingsService.instance;
     final tasks = <(String, Future<void> Function())>[
       ('Nạp trang chủ HUIT', () => _cacheImage(GameConstants.splashBgAsset)),
-      ('Nạp sảnh chờ', () => _cacheImage(GameConstants.lobbyBgAsset)),
+      ('Nạp sảnh chờ HUIT', () => _cacheImage(GameConstants.lobbyBgAsset)),
       for (final hero in PlayerClassInfo.availableClasses)
         ('Nạp ${hero.name}', () => _cacheImage(hero.spriteAssetPath)),
-      for (final stage in StageInfo.availableStages)
-        ('Nạp ${stage.name}', () => _cacheImage(stage.mapAssetPath)),
       for (final item in Equipment.values)
-        ('Nạp ${item.title}', () => _cacheImage(item.asset, width: 128)),
+        ('Nạp ${item.title}', () => _cacheImage(item.asset, width: 64)),
       (
         'Chuẩn bị âm thanh',
         () async {
@@ -62,8 +60,8 @@ class _SplashScreenState extends State<SplashScreen> {
           await audio.ensureBgmPlaying();
         },
       ),
-      ('Đọc ví xu và trang bị', ProgressionService.instance.init),
-      ('Đọc tiến trình màn chơi', StageProgressService.instance.init),
+      ('Đọc Điểm Cộng & trang bị', ProgressionService.instance.init),
+      ('Đọc tiến trình học kì', StageProgressService.instance.init),
     ];
     try {
       await _cacheImage(GameConstants.loadingBgAsset);
@@ -78,7 +76,8 @@ class _SplashScreenState extends State<SplashScreen> {
         await WidgetsBinding.instance.endOfFrame;
       }
       if (mounted) setState(() => _ready = true);
-    } catch (_) {
+    } catch (error) {
+      debugPrint('SplashScreen preload error: $error');
       if (mounted) {
         setState(() {
           _loadFailed = true;
@@ -122,9 +121,26 @@ class _SplashScreenState extends State<SplashScreen> {
     if (!mounted) return;
     AudioSettingsService.instance.playUiClick();
     AudioSettingsService.instance.ensureBgmPlaying();
+    final seenIntro = await CutsceneScreen.hasSeenIntro();
+    if (!mounted) return;
+    final shouldShowIntro = widget.showLoading && !seenIntro;
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
-        pageBuilder: (_, _, _) => const MainMenuScreen(),
+        pageBuilder: (routeContext, _, _) => shouldShowIntro
+            ? CutsceneScreen(
+                type: CutsceneType.opening,
+                onCompleted: () {
+                  Navigator.of(routeContext).pushReplacement(
+                    PageRouteBuilder(
+                      pageBuilder: (_, _, _) => const MainMenuScreen(),
+                      transitionsBuilder: (_, animation, _, child) =>
+                          FadeTransition(opacity: animation, child: child),
+                      transitionDuration: const Duration(milliseconds: 300),
+                    ),
+                  );
+                },
+              )
+            : const MainMenuScreen(),
         transitionsBuilder: (_, animation, _, child) =>
             FadeTransition(opacity: animation, child: child),
         transitionDuration: const Duration(milliseconds: 300),

@@ -19,26 +19,46 @@ enum Equipment {
   };
 }
 
+/// Vật phẩm cao cấp tại Trung tâm Hỗ trợ Sinh viên, mua bằng Điểm Rèn Luyện.
+enum TrainingPerk {
+  scholarship('Học bổng Chất Xám', '+25 Chất Xám tối đa', 2),
+  vipLibrary('Thẻ VIP Thư Viện', '+15% Sát thương vĩnh viễn', 3),
+  fiveGoodStudent('Sinh viên 5 Tốt', '+30 HP tối đa mỗi trận', 3);
+
+  const TrainingPerk(this.title, this.effect, this.trainingCost);
+  final String title;
+  final String effect;
+  final int trainingCost;
+}
+
 /// Immutable snapshot: buying equipment in the lobby never changes a live run.
 class MatchLoadout {
   final int penLevel, armorLevel, bootsLevel;
   final List<RunUpgrade> buffs;
+  final List<TrainingPerk> trainingPerks;
   const MatchLoadout({
     this.penLevel = 0,
     this.armorLevel = 0,
     this.bootsLevel = 0,
     this.buffs = const [],
+    this.trainingPerks = const [],
   });
 
   HeroStats statsFor(PlayerClassInfo hero) => HeroStats(
     maxHp:
         hero.maxHp +
         armorLevel * 10 +
-        (buffs.contains(RunUpgrade.vitality) ? 20 : 0),
+        (buffs.contains(RunUpgrade.vitality) ? 20 : 0) +
+        (trainingPerks.contains(TrainingPerk.fiveGoodStudent) ? 30 : 0),
+    maxBrainpower:
+        hero.maxBrainpower +
+        (buffs.contains(RunUpgrade.brainpower) ? 20 : 0) +
+        (trainingPerks.contains(TrainingPerk.scholarship) ? 25 : 0),
     damageMultiplier:
         hero.damageMultiplier *
         (1 + penLevel * .06) *
-        (buffs.contains(RunUpgrade.focus) ? 1.15 : 1),
+        (buffs.contains(RunUpgrade.focus) ? 1.15 : 1) *
+        (trainingPerks.contains(TrainingPerk.vipLibrary) ? 1.15 : 1),
     moveSpeed:
         hero.moveSpeed *
         (1 + bootsLevel * .03) *
@@ -48,9 +68,10 @@ class MatchLoadout {
 }
 
 class HeroStats {
-  final double maxHp, damageMultiplier, moveSpeed, dashCooldown;
+  final double maxHp, maxBrainpower, damageMultiplier, moveSpeed, dashCooldown;
   const HeroStats({
     required this.maxHp,
+    this.maxBrainpower = 50.0,
     required this.damageMultiplier,
     required this.moveSpeed,
     required this.dashCooldown,

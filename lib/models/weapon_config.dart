@@ -30,6 +30,7 @@ class WeaponConfig extends WeaponInfo {
   final int pierce; // Số mục tiêu xuyên qua (999 = xuyên toàn bộ)
   final int bounce; // Số lần nảy tường tối đa
   final double knockback; // Lực đẩy lùi quái (px)
+  final double brainpowerCost; // Mức tiêu hao Chất Xám mỗi lần bắn
   final double
   chargeDuration; // Thời gian giữ nút nạp trước khi bắn (Laptop = 0.4s)
   final double healOnHit; // Máu hồi cho người chơi mỗi lần trúng (Trà sữa)
@@ -57,6 +58,7 @@ class WeaponConfig extends WeaponInfo {
     required super.bulletColor,
     required this.secondaryColor,
     required this.strategy,
+    this.brainpowerCost = 1.0,
     this.chargeDuration = 0.0,
     this.healOnHit = 0.0,
     this.meleeRadius = 0.0,
@@ -85,6 +87,7 @@ class WeaponConfig extends WeaponInfo {
     pierce: 0,
     bounce: 0,
     knockback: 6.0,
+    brainpowerCost: 1.0,
     bulletColor: GameConstants.pixelCyan,
     secondaryColor: GameConstants.pixelHuitBlue,
     bulletVisualStyle: BulletVisualStyle.penInk,
@@ -105,6 +108,7 @@ class WeaponConfig extends WeaponInfo {
     pierce: 999,
     bounce: 0,
     knockback: 16.0,
+    brainpowerCost: 3.0,
     chargeDuration: 0.40,
     bulletColor: GameConstants.pixelCyan,
     secondaryColor: GameConstants.pixelWhite,
@@ -125,6 +129,7 @@ class WeaponConfig extends WeaponInfo {
     pierce: 0,
     bounce: 2,
     knockback: 9.0,
+    brainpowerCost: 2.0,
     bulletColor: GameConstants.pixelGold,
     secondaryColor: GameConstants.pixelSlate,
     bulletVisualStyle: BulletVisualStyle.usbShuriken,
@@ -145,6 +150,7 @@ class WeaponConfig extends WeaponInfo {
     pierce: 0,
     bounce: 0,
     knockback: 8.0,
+    brainpowerCost: 1.5,
     healOnHit: 3.0,
     bulletColor: GameConstants.pixelTan,
     secondaryColor: GameConstants.pixelEmerald,

@@ -20,6 +20,7 @@ class EnemyComponent extends PositionComponent
 
   final int _enemyId = _nextEnemyId++;
   final NormalEnemyType type;
+  final bool isElite;
   final double maxHp;
   double hp;
   final double speed;
@@ -35,6 +36,12 @@ class EnemyComponent extends PositionComponent
   double _deathAnimTimer = 0;
   static const double _deathAnimDuration = 0.24;
   double _rangedTimer = 2.6;
+  // Quái Quiz có kỹ năng Lướt tạo bất ngờ (telegraph -> dash)
+  double _dashCooldown = 3.2;
+  double _dashWindupTimer = 0.0;
+  double _dashActiveTimer = 0.0;
+  double _dashDirX = 0.0;
+  double _dashDirY = 0.0;
   bool isDead = false;
   bool isVanishing = false;
   double _vanishTimer = 0;
@@ -52,6 +59,12 @@ class EnemyComponent extends PositionComponent
     ..color = GameConstants.pixelInk.withValues(alpha: 0.78);
   static final Paint _hpFillPaint = Paint()
     ..color = GameConstants.hudDangerColor;
+  static final Paint _eliteHpFillPaint = Paint()
+    ..color = GameConstants.pixelGold;
+  static final Paint _eliteAuraPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.6
+    ..color = GameConstants.pixelGold.withValues(alpha: 0.85);
   final Paint _vanishRingPaint = Paint()
     ..style = PaintingStyle.stroke
     ..strokeWidth = 2.5
@@ -64,19 +77,24 @@ class EnemyComponent extends PositionComponent
     required super.position,
     required this.type,
     double difficultyScale = 1.0,
-  }) : maxHp = _baseHp(type) * difficultyScale,
-       hp = _baseHp(type) * difficultyScale,
-       speed = _baseSpeed(type) * (1.0 + (difficultyScale - 1.0) * 0.25),
-       contactDamage = _baseDamage(type),
-       scoreValue = _baseScore(type),
+    this.isElite = false,
+  }) : maxHp = _baseHp(type) * difficultyScale * (isElite ? 2.4 : 1.0),
+       hp = _baseHp(type) * difficultyScale * (isElite ? 2.4 : 1.0),
+       speed =
+           _baseSpeed(type) *
+           (1.0 + (difficultyScale - 1.0) * 0.25) *
+           (isElite ? 1.12 : 1.0),
+       contactDamage = _baseDamage(type) * (isElite ? 1.35 : 1.0),
+       scoreValue = _baseScore(type) * (isElite ? 3 : 1),
        super(
          size: Vector2.all(
-           type == NormalEnemyType.quiz
-               ? GameConstants.enemySize + 8
-               : GameConstants.enemySize,
+           (type == NormalEnemyType.quiz
+                   ? GameConstants.enemySize + 8
+                   : GameConstants.enemySize) *
+               (isElite ? 1.32 : 1.0),
          ),
          anchor: Anchor.center,
-         priority: 9,
+         priority: isElite ? 10 : 9,
        ) {
     _aiFrameCounter = _enemyId % GameConstants.farEnemyAiFrameInterval;
     // Bóng đổ dưới chân tỉ lệ theo kích thước quái (~68% chiều ngang, ~22% chiều cao)
@@ -259,7 +277,7 @@ class EnemyComponent extends PositionComponent
         speed: 130.0,
         size: 4.5,
       );
-      game.onEnemyKilledAt(position.x, position.y, scoreValue);
+      game.onEnemyKilledAt(position.x, position.y, scoreValue, isElite: isElite);
     }
   }
 
@@ -286,6 +304,17 @@ class EnemyComponent extends PositionComponent
         size: _shadowSize,
         overridePaint: _spritePaintTemplate,
       );
+      if (isElite) {
+        canvas.drawOval(
+          Rect.fromLTWH(
+            _shadowPos.x - 4,
+            _shadowPos.y - 3,
+            _shadowSize.x + 8,
+            _shadowSize.y + 6,
+          ),
+          _eliteAuraPaint,
+        );
+      }
     }
   }
 
@@ -299,12 +328,15 @@ class EnemyComponent extends PositionComponent
     super.renderTree(canvas);
 
     // Thanh máu nhỏ phía trên: chỉ vẽ khi quái đã bị thương, bằng 2 drawRect + Paint cache
-    if (!isVanishing && !isDead && hp < maxHp) {
+    if (!isVanishing && !isDead && (hp < maxHp || isElite)) {
       final ratio = (hp / maxHp).clamp(0.0, 1.0);
       final barW = size.x * 0.78;
       final left = (size.x - barW) * 0.5;
       canvas.drawRect(Rect.fromLTWH(left, -7, barW, 4), _hpBgPaint);
-      canvas.drawRect(Rect.fromLTWH(left, -7, barW * ratio, 4), _hpFillPaint);
+      canvas.drawRect(
+        Rect.fromLTWH(left, -7, barW * ratio, 4),
+        isElite ? _eliteHpFillPaint : _hpFillPaint,
+      );
     }
   }
 
@@ -376,9 +408,23 @@ class EnemyComponent extends PositionComponent
     }
 
     if (distSq > 196.0) {
-      final step = speed * dt;
-      position.x += _cachedDirX * step;
-      position.y += _cachedDirY * step;
+      if (type == NormalEnemyType.quiz && _dashWindupTimer > 0) {
+        // Đang nạp lực chuẩn bị lướt: đứng khựng lại cảnh báo
+        _dashWindupTimer -= dt;
+        if (_dashWindupTimer <= 0) {
+          _dashActiveTimer = 0.28;
+        }
+      } else if (type == NormalEnemyType.quiz && _dashActiveTimer > 0) {
+        // Lướt tốc độ cao tạo bất ngờ
+        _dashActiveTimer -= dt;
+        final dashStep = speed * 3.1 * dt;
+        position.x += _dashDirX * dashStep;
+        position.y += _dashDirY * dashStep;
+      } else {
+        final step = speed * dt;
+        position.x += _cachedDirX * step;
+        position.y += _cachedDirY * step;
+      }
     }
 
     if (type == NormalEnemyType.email) {
@@ -399,26 +445,25 @@ class EnemyComponent extends PositionComponent
         );
       }
     } else if (type == NormalEnemyType.quiz) {
-      _rangedTimer -= dt;
-      if (_rangedTimer <= 0 && distSq < 420.0 * 420.0) {
-        _rangedTimer = 3.3;
-        final baseAngle = math.atan2(dy, dx);
-        const spread = 0.24;
-        for (int i = -1; i <= 1; i++) {
-          final a = baseAngle + i * spread;
-          game.spawnBullet(
-            x: position.x,
-            y: position.y,
-            dirX: math.cos(a),
-            dirY: math.sin(a),
-            damage: 10.0,
-            speed: GameConstants.enemyBulletSpeed * 0.9,
-            color: GameConstants.accentColor,
-            maxDistance: 440.0,
-            isEnemyBullet: true,
-            bulletRadius: 6.5,
-          );
-        }
+      _dashCooldown -= dt;
+      if (_dashCooldown <= 0 &&
+          _dashWindupTimer <= 0 &&
+          _dashActiveTimer <= 0 &&
+          distSq < 360.0 * 360.0 &&
+          distSq > 80.0 * 80.0) {
+        _dashCooldown = 4.2;
+        _dashWindupTimer = 0.35;
+        final invDist = 1.0 / math.sqrt(distSq);
+        _dashDirX = dx * invDist;
+        _dashDirY = dy * invDist;
+        game.spawnHitParticles(
+          x: position.x,
+          y: position.y,
+          color: GameConstants.pixelViolet,
+          count: 5,
+          speed: 75.0,
+          size: 4.0,
+        );
       }
     }
   }

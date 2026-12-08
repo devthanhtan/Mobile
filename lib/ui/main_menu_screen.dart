@@ -41,6 +41,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
         widget.lobbyGameOverride ??
         LobbyGame(
           onPortalEntered: _openStageMapSelector,
+          onShopNpcEntered: _openWorkshop,
           // [TẠM THỜI] Khu vực test Boss nhanh ngay trong Sảnh chờ
           onBossTestEntered: _openQuickBossTestPicker,
         );
@@ -227,7 +228,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
               child: Padding(
                 padding: EdgeInsets.only(
                   right: isCompact ? 12 : 24,
-                  top: isCompact ? 90 : 82,
+                  top: isCompact ? 124 : 86,
                 ),
                 child: ListenableBuilder(
                   listenable: ProgressionService.instance,
@@ -236,7 +237,9 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
                     onPressed: _openWorkshop,
                     style: OutlinedButton.styleFrom(
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(
+                          GameConstants.hudCornerRadius,
+                        ),
                       ),
                       backgroundColor: GameConstants.hudSurfaceColor,
                       foregroundColor: GameConstants.pixelGold,
@@ -244,17 +247,22 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
                         color: GameConstants.pixelGold,
                         width: 2,
                       ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 12,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isCompact ? 10 : 12,
+                        vertical: isCompact ? 8 : 10,
                       ),
                     ),
-                    icon: const Icon(Icons.storefront_rounded),
+                    icon: Image.asset(
+                      'assets/images/${GameConstants.npcAdvisorPath}',
+                      width: 24,
+                      height: 24,
+                      filterQuality: FilterQuality.none,
+                    ),
                     label: Text(
-                      'CỬA HÀNG\n${ProgressionService.instance.coins} xu',
+                      'HỖ TRỢ SV\n${ProgressionService.instance.coins} ĐC • ${ProgressionService.instance.trainingPoints} ĐRL',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                        fontSize: 11,
+                        fontSize: 10.5,
                         fontWeight: FontWeight.w900,
                       ),
                     ),
@@ -606,6 +614,8 @@ class _LobbyContextBanner extends StatelessWidget {
     final Color borderColor;
     if (target.isPortal) {
       borderColor = GameConstants.pixelCyan;
+    } else if (target.isShopNpc) {
+      borderColor = GameConstants.pixelGold;
     } else if (target.isBossTest) {
       // [TẠM THỜI] Khu vực test Boss nhanh
       borderColor = GameConstants.pixelDangerRed;
@@ -639,6 +649,47 @@ class _LobbyContextBanner extends StatelessWidget {
 
   Widget _buildBannerContent(PlayerClassInfo? hero) {
     // 1. Khi đứng gần cổng dịch chuyển
+    if (target.isShopNpc) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.storefront_rounded,
+            color: GameConstants.pixelGold,
+            size: isCompact ? 16.0 : 18.0,
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'TRUNG TÂM HỖ TRỢ SV',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GameConstants.hudTextStyle(
+                    fontSize: isCompact ? 10.5 : 11.5,
+                    color: GameConstants.pixelGold,
+                  ),
+                ),
+                Text(
+                  'Bấm giao tiếp NPC để đổi Điểm Cộng & ĐRL',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GameConstants.hudTextStyle(
+                    fontSize: isCompact ? 9.0 : 10.0,
+                    color: GameConstants.pixelWhite,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
     if (target.isPortal) {
       return Row(
         mainAxisSize: MainAxisSize.min,
@@ -1039,6 +1090,13 @@ class _LobbyInteractButtonState extends State<_LobbyInteractButton> {
       accent = GameConstants.pixelCyan;
       borderColor = GameConstants.pixelCyan;
       bgColor = const Color(0xE6102B3D);
+    } else if (target.isShopNpc) {
+      icon = Icons.storefront_rounded;
+      label = 'HỖ TRỢ SV';
+      subBadge = 'NPC SHOP';
+      accent = GameConstants.pixelGold;
+      borderColor = GameConstants.pixelGold;
+      bgColor = const Color(0xE62E2208);
     } else if (target.isBossTest) {
       // [TẠM THỜI] Khu vực test Boss nhanh
       icon = Icons.whatshot_rounded;

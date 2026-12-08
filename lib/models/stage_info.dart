@@ -9,6 +9,7 @@ class StageInfo {
   final String subtitle;
   final String bossName;
   final String bossTitle;
+  final String bossIntroLine;
   final double bossMaxHp;
   final String mapAssetPath; // assets/images/maps/... cho Flutter UI
   final String flameMapPath; // maps/... cho Flame
@@ -23,6 +24,7 @@ class StageInfo {
     required this.subtitle,
     required this.bossName,
     required this.bossTitle,
+    required this.bossIntroLine,
     required this.bossMaxHp,
     required this.mapAssetPath,
     required this.flameMapPath,
@@ -35,11 +37,13 @@ class StageInfo {
     StageInfo(
       id: 'exam_hall',
       stageCode: '1-1',
-      name: 'Phòng Thi Giảng Đường',
-      subtitle: 'Khu A • Không gian rộng',
-      bossName: 'Sách Đề Thi Cuối Kỳ',
-      bossTitle: 'BOSS ĐỀ THI ĐÓNG DẤU F',
-      bossMaxHp: 2200.0,
+      name: 'Kiểm Tra Thường Xuyên',
+      subtitle: 'Giảng đường A HUIT • Ải mở đầu',
+      bossName: 'Sổ Kiểm Tra Đột Xuất',
+      bossTitle: 'BOSS KIỂM TRA 15 PHÚT',
+      bossIntroLine:
+          '“Lấy giấy đôi ra! Hôm nay kiểm tra 15 phút đột xuất không báo trước!”',
+      bossMaxHp: 1800.0,
       mapAssetPath: 'assets/images/${GameConstants.mapExamHallPath}',
       flameMapPath: GameConstants.mapExamHallPath,
       bossAssetPath: 'assets/images/${GameConstants.bossFinalExamPath}',
@@ -49,11 +53,13 @@ class StageInfo {
     StageInfo(
       id: 'library',
       stageCode: '1-2',
-      name: 'Thư Viện HUIT',
-      subtitle: 'Tầng 2 • Thảm đỏ trung tâm',
-      bossName: 'Rồng Giám Thị Tối Cao',
-      bossTitle: 'BOSS HỘI ĐỒNG KỶ LUẬT',
-      bossMaxHp: 2600.0,
+      name: 'Thi Giữa Kì',
+      subtitle: 'Thư viện HUIT • Ôn tập cấp tốc',
+      bossName: 'Giám Thị Rồng Giữa Kì',
+      bossTitle: 'BOSS GIỮA KÌ THƯ VIỆN',
+      bossIntroLine:
+          '“Chào mừng tới Thư viện! Chưa ôn chương 1–5 thì đừng hòng qua ải Giữa kì!”',
+      bossMaxHp: 2200.0,
       mapAssetPath: 'assets/images/${GameConstants.mapLibraryPath}',
       flameMapPath: GameConstants.mapLibraryPath,
       bossAssetPath: 'assets/images/${GameConstants.bossDragonDeanPath}',
@@ -63,11 +69,13 @@ class StageInfo {
     StageInfo(
       id: 'lab',
       stageCode: '1-3',
-      name: 'Phòng Lab Công Nghệ',
-      subtitle: 'Tầng 4 • Sàn thép Lab',
-      bossName: 'Cỗ Máy Bản Vẽ Quá Tải',
-      bossTitle: 'BOSS BLUEPRINT OVERLOAD',
-      bossMaxHp: 2800.0,
+      name: 'Bảo Vệ Đồ Án',
+      subtitle: 'Phòng Lab Công Nghệ HUIT',
+      bossName: 'Cỗ Máy Đồ Án Quá Tải',
+      bossTitle: 'BOSS DEADLINE ĐỒ ÁN',
+      bossIntroLine:
+          '“ERROR 404! Code chưa commit, slide chưa làm — chuẩn bị bảo vệ Đồ án đi!”',
+      bossMaxHp: 2600.0,
       mapAssetPath: 'assets/images/${GameConstants.mapLabPath}',
       flameMapPath: GameConstants.mapLabPath,
       bossAssetPath: 'assets/images/${GameConstants.bossBlueprintPath}',
@@ -77,10 +85,12 @@ class StageInfo {
     StageInfo(
       id: 'canteen',
       stageCode: '1-4',
-      name: 'Căng-Tin HUIT',
-      subtitle: 'Khu B • Thử thách cuối',
-      bossName: 'Golem Đồng Hồ Deadline',
-      bossTitle: 'BOSS ÁP LỰC THỜI GIAN',
+      name: 'Thi Cuối Kì',
+      subtitle: 'Hội trường lớn HUIT • Ải cuối cùng',
+      bossName: 'Chúa Tể Thi Cuối Kì',
+      bossTitle: 'BOSS THI CUỐI KÌ HUIT',
+      bossIntroLine:
+          '“Thời khắc cuối cùng đã điểm! Hãy nếm trải sức mạnh của dấu F Cuối Kì!”',
       bossMaxHp: 3000.0,
       mapAssetPath: 'assets/images/${GameConstants.mapCanteenPath}',
       flameMapPath: GameConstants.mapCanteenPath,

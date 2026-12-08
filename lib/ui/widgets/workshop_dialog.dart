@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import '../../constants.dart';
 import '../../models/player_class.dart';
 import '../../models/progression.dart';
+import '../../models/stage_info.dart';
 import '../../services/progression_service.dart';
+import '../../services/stage_progress_service.dart';
 
 /// Shop, equipped slots and next-match cards share one paused, responsive view.
 class WorkshopDialog extends StatefulWidget {
@@ -60,6 +62,24 @@ class _WorkshopDialogState extends State<WorkshopDialog> {
     }
   }
 
+  String _npcGreetingByProgress() {
+    final progress = StageProgressService.instance;
+    final stages = StageInfo.availableStages;
+    if (progress.isStageCompleted(stages[3])) {
+      return 'NPC Cố vấn HUIT: "Chúc mừng đã vượt qua cả học kì! Hãy nâng tối đa trang bị & ĐRL nhé!"';
+    }
+    if (progress.isStageCompleted(stages[2])) {
+      return 'NPC Cố vấn HUIT: "Chỉ còn ải cuối Thi Cuối Kì 1-4! Nhớ đổi Điểm Rèn Luyện lấy đồ xịn!"';
+    }
+    if (progress.isStageCompleted(stages[1])) {
+      return 'NPC Cố vấn HUIT: "Qua Giữa kì rồi! Ải tới là Phòng Lab Bảo vệ Đồ án 1-3, chuẩn bị kỹ nhé!"';
+    }
+    if (progress.isStageCompleted(stages[0])) {
+      return 'NPC Cố vấn HUIT: "Vượt qua Kiểm tra 1-1 rồi! Tiếp theo là Thư viện Thi Giữa kì 1-2!"';
+    }
+    return 'NPC Cố vấn HUIT: "Mới vào giấc mơ ngày đầu kì hả? Dùng Điểm Cộng & ĐRL nâng cấp nhé!"';
+  }
+
   @override
   Widget build(BuildContext context) => Dialog(
     backgroundColor: GameConstants.cardColor,
@@ -79,30 +99,69 @@ class _WorkshopDialogState extends State<WorkshopDialog> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.storefront_rounded, color: _gold),
+                  Image.asset(
+                    'assets/images/${GameConstants.npcAdvisorPath}',
+                    width: 30,
+                    height: 30,
+                    filterQuality: FilterQuality.none,
+                  ),
                   const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'CỬA HÀNG',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 18,
-                      ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'TRUNG TÂM HỖ TRỢ SINH VIÊN',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 15,
+                          ),
+                        ),
+                        Text(
+                          _npcGreetingByProgress(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 10.5,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   const Icon(
                     Icons.monetization_on_rounded,
                     color: _gold,
-                    size: 20,
+                    size: 18,
                   ),
                   const SizedBox(width: 4),
                   Text(
-                    '${shop.coins}',
+                    '${shop.coins} ĐC',
                     key: const Key('wallet_balance'),
                     style: const TextStyle(
                       color: _gold,
                       fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  const Icon(
+                    Icons.military_tech_rounded,
+                    color: _cyan,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    '${shop.trainingPoints} ĐRL',
+                    key: const Key('training_balance'),
+                    style: const TextStyle(
+                      color: _cyan,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
                     ),
                   ),
                   IconButton(
@@ -229,6 +288,7 @@ class _WorkshopDialogState extends State<WorkshopDialog> {
           ),
           const SizedBox(height: 12),
           _stat('Máu tối đa', '${stats.maxHp.round()} HP'),
+          _stat('Chất Xám tối đa', '${stats.maxBrainpower.round()} CX'),
           _stat(
             'Hệ số sát thương',
             '×${stats.damageMultiplier.toStringAsFixed(2)}',
@@ -274,16 +334,20 @@ class _WorkshopDialogState extends State<WorkshopDialog> {
       Row(
         children: [
           Expanded(child: _tabButton('Trang bị', 0, Icons.shield_rounded)),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           Expanded(
-            child: _tabButton('Buff trước trận', 1, Icons.style_rounded),
+            child: _tabButton('Buff', 1, Icons.style_rounded),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: _tabButton('Vật phẩm ĐRL', 2, Icons.military_tech_rounded),
           ),
         ],
       ),
       const SizedBox(height: 10),
       if (_tab == 0) ...[
         const Text(
-          'Mua → Trang bị → Nâng cấp (tối đa cấp 3)',
+          'Dùng Điểm Cộng: Mua → Trang bị → Nâng cấp (tối đa cấp 3)',
           style: TextStyle(color: Colors.white70, fontSize: 12),
         ),
         const SizedBox(height: 10),
@@ -301,6 +365,75 @@ class _WorkshopDialogState extends State<WorkshopDialog> {
                   ),
                 )
                 .toList(),
+          ),
+        ),
+      ] else if (_tab == 2) ...[
+        const Text(
+          'Vật phẩm cao cấp đổi bằng Điểm Rèn Luyện (rớt từ Balo Boss) — hiệu lực vĩnh viễn!',
+          style: TextStyle(color: Colors.white70, fontSize: 12),
+        ),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (context, c) => Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: TrainingPerk.values.map((perk) {
+              final owned = shop.hasTrainingPerk(perk);
+              final canBuy = !owned && shop.trainingPoints >= perk.trainingCost;
+              return SizedBox(
+                width: c.maxWidth >= 420
+                    ? (c.maxWidth - 16) / 3
+                    : c.maxWidth,
+                child: _panel(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Icon(
+                        Icons.military_tech_rounded,
+                        color: _cyan,
+                        size: 28,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        perk.title,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        perk.effect,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: _gold, fontSize: 11.5),
+                      ),
+                      const SizedBox(height: 10),
+                      ElevatedButton(
+                        onPressed: (!_busy && canBuy)
+                            ? () => _act(
+                                () => shop.buyTrainingPerk(perk),
+                                'Đã mở khóa ${perk.title}!',
+                              )
+                            : null,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: owned ? Colors.white12 : _cyan,
+                          foregroundColor: GameConstants.pixelInk,
+                        ),
+                        child: Text(
+                          owned ? 'ĐÃ SỞ HỮU' : '${perk.trainingCost} ĐRL',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
           ),
         ),
       ] else ...[

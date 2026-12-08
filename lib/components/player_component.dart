@@ -96,6 +96,9 @@ class PlayerComponent extends PositionComponent
   double weaponChargeTimer = 0.0; // Dùng cho Laptop giữ nạp 0.4s
   double currentHp;
   double maxHp;
+  double currentBrainpower;
+  double maxBrainpower;
+  double _lastPublishedBrainpower = -1.0;
   int shieldCount = 0;
   static const int maxShieldCount = 2;
   RunUpgrade? _runUpgrade;
@@ -114,6 +117,10 @@ class PlayerComponent extends PositionComponent
     if (upgrade == RunUpgrade.vitality) {
       maxHp += 20;
       currentHp = math.min(maxHp, currentHp + 20);
+    }
+    if (upgrade == RunUpgrade.brainpower) {
+      maxBrainpower += 20;
+      currentBrainpower = maxBrainpower;
     }
     if (upgrade == RunUpgrade.reflex) {
       dashCooldownRemaining = math.min(
@@ -165,6 +172,8 @@ class PlayerComponent extends PositionComponent
   }) : initialStats = loadout.statsFor(classInfo),
        maxHp = loadout.statsFor(classInfo).maxHp,
        currentHp = loadout.statsFor(classInfo).maxHp,
+       maxBrainpower = loadout.statsFor(classInfo).maxBrainpower,
+       currentBrainpower = loadout.statsFor(classInfo).maxBrainpower,
        super(
          size: Vector2.all(GameConstants.playerSize),
          anchor: Anchor.center,
@@ -360,12 +369,19 @@ class PlayerComponent extends PositionComponent
         break;
       case DropItemType.coffee:
         _coffeeBuffTimer = 6.0;
+        currentBrainpower = math.min(
+          maxBrainpower,
+          currentBrainpower + maxBrainpower * 0.35,
+        );
         break;
       case DropItemType.shield:
         shieldCount = math.min(maxShieldCount, shieldCount + 1);
         break;
       case DropItemType.coin:
         game.addCoinsAndScore(coins: 10, scoreBonus: 50);
+        break;
+      case DropItemType.trainingPoint:
+        game.addTrainingPoints(1);
         break;
     }
     _syncHud();
@@ -552,22 +568,40 @@ class PlayerComponent extends PositionComponent
       }
     }
 
-    // 3. Khai hỏa theo Strategy của vũ khí đang cầm (Bút bi / Laptop / USB / Trà sữa / Giáo trình)
+    // Hồi phục Chất Xám (Mana) chậm theo thời gian (nhanh hơn khi ngừng bắn)
+    if (currentBrainpower < maxBrainpower) {
+      final regenMult = _isShooting ? 0.35 : 1.0;
+      currentBrainpower = math.min(
+        maxBrainpower,
+        currentBrainpower + classInfo.brainpowerRegen * regenMult * dt,
+      );
+      _publishBrainpower();
+    }
+
+    // 3. Khai hỏa theo Strategy của vũ khí riêng (kiểm tra đủ Chất Xám)
     if (_fireTimer > 0) {
       _fireTimer -= dt;
     }
 
     final weapon = activeWeapon;
+    final hasEnoughBrainpower = currentBrainpower >= weapon.brainpowerCost;
     final fired = weapon.strategy.updateAndTryFire(
       player: this,
       game: game,
       config: weapon,
       aimDir: _activeDir,
       isShooting: _isShooting,
-      canFireNow: _fireTimer <= 0,
+      canFireNow: _fireTimer <= 0 && hasEnoughBrainpower,
       dt: dt,
     );
     if (fired) {
+      if (weapon.brainpowerCost > 0) {
+        currentBrainpower = math.max(
+          0.0,
+          currentBrainpower - weapon.brainpowerCost,
+        );
+        _publishBrainpower(force: true);
+      }
       final rateMult = _coffeeBuffTimer > 0 ? 0.72 : 1.0;
       _fireTimer = weapon.fireCooldown * rateMult;
     }
@@ -706,9 +740,19 @@ class PlayerComponent extends PositionComponent
     }
   }
 
+  void _publishBrainpower({bool force = false}) {
+    final quantized = (currentBrainpower * 2.0).floor() / 2.0;
+    if (force || quantized != _lastPublishedBrainpower) {
+      _lastPublishedBrainpower = quantized;
+      game.playerBrainpowerNotifier.value = currentBrainpower;
+      game.playerMaxBrainpowerNotifier.value = maxBrainpower;
+    }
+  }
+
   void _syncHud() {
     game.playerHpNotifier.value = currentHp;
     game.playerMaxHpNotifier.value = maxHp;
+    _publishBrainpower(force: true);
     game.shieldCountNotifier.value = shieldCount;
     _publishDashCooldown(force: true);
     game.activeWeaponIndexNotifier.value = activeWeaponIndex;

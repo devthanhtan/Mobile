@@ -15,17 +15,22 @@ class LobbyInteractionTarget {
   final bool isPortal;
   // [TẠM THỜI] Khu vực test Boss nhanh
   final bool isBossTest;
+  final bool isShopNpc;
   final PlayerClassInfo? hero;
 
   const LobbyInteractionTarget._({
     this.isPortal = false,
     this.isBossTest = false,
+    this.isShopNpc = false,
     this.hero,
   });
 
   static const LobbyInteractionTarget none = LobbyInteractionTarget._();
   static const LobbyInteractionTarget portal = LobbyInteractionTarget._(
     isPortal: true,
+  );
+  static const LobbyInteractionTarget shopNpc = LobbyInteractionTarget._(
+    isShopNpc: true,
   );
   // [TẠM THỜI] Khu vực test Boss nhanh
   static const LobbyInteractionTarget bossTest = LobbyInteractionTarget._(
@@ -34,7 +39,7 @@ class LobbyInteractionTarget {
   factory LobbyInteractionTarget.hero(PlayerClassInfo hero) =>
       LobbyInteractionTarget._(hero: hero);
 
-  bool get hasTarget => isPortal || isBossTest || hero != null;
+  bool get hasTarget => isPortal || isBossTest || isShopNpc || hero != null;
 }
 
 /// Trạng thái hoạt ảnh đơn giản của nhân vật trong phòng chờ
@@ -835,8 +840,10 @@ class LobbyGame extends FlameGame with KeyboardEvents {
   static const double lobbyWeaponSize = 38.0;
 
   static final Vector2 portalPosition = Vector2(640.0, 222.0);
+  /// Vị trí NPC Trung tâm Hỗ trợ Sinh viên tại quầy bên phải sảnh HUIT
+  static final Vector2 shopNpcPosition = Vector2(985.0, 345.0);
   // [TẠM THỜI] Khu vực test Boss nhanh (đặt bên phải phòng, tách xa cổng chính và 3 đồng đội)
-  static final Vector2 bossTestPortalPosition = Vector2(1070.0, 290.0);
+  static final Vector2 bossTestPortalPosition = Vector2(1070.0, 240.0);
   static final Map<PlayerClassType, Vector2> heroSpotPositions = {
     PlayerClassType.it: Vector2(465.0, 415.0),
     PlayerClassType.food: Vector2(285.0, 515.0),
@@ -845,6 +852,7 @@ class LobbyGame extends FlameGame with KeyboardEvents {
 
   PlayerClassInfo selectedClass;
   final VoidCallback? onPortalEntered;
+  final VoidCallback? onShopNpcEntered;
   // [TẠM THỜI] Callback mở hộp thoại chọn nhanh 4 Boss khi đi vào cổng Test Boss
   final VoidCallback? onBossTestEntered;
 
@@ -856,6 +864,7 @@ class LobbyGame extends FlameGame with KeyboardEvents {
   LobbyPlayerComponent? get lobbyPlayer => _player;
 
   _PortalGateComponent? _portalGate;
+  _ShopNpcComponent? _shopNpc;
   // [TẠM THỜI] Khu vực test Boss nhanh
   _BossTestPortalComponent? _bossTestPortal;
   final List<_HeroSpotComponent> _heroSpots = [];
@@ -869,6 +878,7 @@ class LobbyGame extends FlameGame with KeyboardEvents {
   LobbyGame({
     PlayerClassInfo? initialClass,
     this.onPortalEntered,
+    this.onShopNpcEntered,
     this.onBossTestEntered,
   }) : selectedClass = initialClass ?? PlayerClassInfo.availableClasses.first {
     selectedClassNotifier = ValueNotifier(selectedClass);
@@ -966,6 +976,10 @@ class LobbyGame extends FlameGame with KeyboardEvents {
     _portalGate = portalComp;
     world.add(portalComp);
 
+    final shopNpcComp = _ShopNpcComponent(position: shopNpcPosition);
+    _shopNpc = shopNpcComp;
+    world.add(shopNpcComp);
+
     // [TẠM THỜI] Khu vực test Boss nhanh trong phòng chờ
     final bossTestComp = _BossTestPortalComponent(
       position: bossTestPortalPosition,
@@ -1038,6 +1052,9 @@ class LobbyGame extends FlameGame with KeyboardEvents {
     if (target.isPortal) {
       AudioSettingsService.instance.playUiClick();
       onPortalEntered?.call();
+    } else if (target.isShopNpc) {
+      AudioSettingsService.instance.playUiClick();
+      onShopNpcEntered?.call();
     } else if (target.isBossTest) {
       // [TẠM THỜI] Khu vực test Boss nhanh
       AudioSettingsService.instance.playUiClick();
@@ -1117,6 +1134,14 @@ class LobbyGame extends FlameGame with KeyboardEvents {
       }
     }
 
+    // Kiểm tra khoảng cách tới NPC Trung tâm Hỗ trợ Sinh viên
+    final distToShopNpc = activePlayer.position.distanceTo(shopNpcPosition);
+    final nearShopNpc = distToShopNpc <= 92.0;
+    _shopNpc?.isHighlighted = nearShopNpc;
+    if (nearShopNpc && !nextTarget.isPortal && !nextTarget.isBossTest) {
+      nextTarget = LobbyInteractionTarget.shopNpc;
+    }
+
     // Tìm đồng đội gần nhất trong phạm vi tương tác để đổi nhân vật
     _HeroSpotComponent? closestSpot;
     double closestDist = 84.0;
@@ -1135,7 +1160,9 @@ class LobbyGame extends FlameGame with KeyboardEvents {
 
     if (closestSpot != null) {
       closestSpot.isHighlighted = true;
-      if (!nextTarget.isPortal && !nextTarget.isBossTest) {
+      if (!nextTarget.isPortal &&
+          !nextTarget.isBossTest &&
+          !nextTarget.isShopNpc) {
         nextTarget = LobbyInteractionTarget.hero(closestSpot.heroInfo);
       }
     }
@@ -1143,6 +1170,7 @@ class LobbyGame extends FlameGame with KeyboardEvents {
     final current = nearbyInteractionNotifier.value;
     if (current.isPortal != nextTarget.isPortal ||
         current.isBossTest != nextTarget.isBossTest ||
+        current.isShopNpc != nextTarget.isShopNpc ||
         current.hero?.type != nextTarget.hero?.type) {
       nearbyInteractionNotifier.value = nextTarget;
     }
@@ -1205,5 +1233,64 @@ class LobbyGame extends FlameGame with KeyboardEvents {
     selectedClassNotifier.dispose();
     _heroAnimCache.clear();
     super.onRemove();
+  }
+}
+
+/// NPC Trung tâm Hỗ trợ Sinh viên đứng tại quầy bên phải trong Sảnh chờ HUIT.
+class _ShopNpcComponent extends PositionComponent
+    with HasGameReference<LobbyGame> {
+  bool isHighlighted = false;
+  SpriteAnimationComponent? _npcAnim;
+  final Paint _shadowPaint = Paint()
+    ..color = GameConstants.pixelShadowBlack.withValues(alpha: 0.42);
+  final Paint _ringPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.5
+    ..color = GameConstants.pixelGold;
+
+  _ShopNpcComponent({required super.position})
+    : super(
+        size: Vector2.all(LobbyGame.lobbyCharacterSize),
+        anchor: Anchor.center,
+        priority: 6,
+      );
+
+  @override
+  FutureOr<void> onLoad() async {
+    await super.onLoad();
+    try {
+      final sheet = await game.images.load('player/npc_advisor_sheet.png');
+      final cell = sheet.height.toDouble();
+      final anim = SpriteAnimation.spriteList(
+        [
+          Sprite(sheet, srcPosition: Vector2.zero(), srcSize: Vector2(cell, cell)),
+          Sprite(sheet, srcPosition: Vector2(cell, 0), srcSize: Vector2(cell, cell)),
+        ],
+        stepTime: 0.42,
+        loop: true,
+      );
+      _npcAnim = SpriteAnimationComponent(
+        animation: anim,
+        size: size,
+        anchor: Anchor.center,
+        position: Vector2(size.x * 0.5, size.y * 0.5),
+        paint: Paint()..filterQuality = FilterQuality.none,
+      );
+      add(_npcAnim!);
+    } catch (_) {}
+  }
+
+  @override
+  void render(Canvas canvas) {
+    canvas.drawOval(
+      Rect.fromLTWH(size.x * 0.16, size.y - 12, size.x * 0.68, 12),
+      _shadowPaint,
+    );
+    if (isHighlighted) {
+      canvas.drawOval(
+        Rect.fromLTWH(size.x * 0.08, size.y - 16, size.x * 0.84, 18),
+        _ringPaint,
+      );
+    }
   }
 }

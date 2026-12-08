@@ -6,12 +6,13 @@ import 'package:flutter/material.dart';
 import '../constants.dart';
 import '../game/huit_game.dart';
 
-/// Phân loại vật phẩm rơi từ quái
+/// Phân loại vật phẩm rơi từ quái và Balo Boss
 enum DropItemType {
   noodle, // Mì ly: hồi máu +24 HP
-  coffee, // Cà phê: tăng tốc chạy & tốc bắn 6s
+  coffee, // Cà phê: hồi Chất Xám + tăng tốc chạy & tốc bắn 6s
   shield, // Khiên bảo vệ: +1 lớp khiên (tối đa 2)
-  coin, // Xu sinh viên: +10 xu, +50 điểm
+  coin, // Điểm Cộng: tiền tệ cơ bản nâng cấp trang bị & buff
+  trainingPoint, // Điểm Rèn Luyện: tiền tệ hiếm rơi từ Balo Boss
 }
 
 /// Vật phẩm rơi trên bản đồ sử dụng SpriteAnimationComponent 4 frame (nhấp nhô + lấp lánh)
@@ -36,6 +37,8 @@ class ItemComponent extends PositionComponent
       ..color = GameConstants.pixelCyan.withValues(alpha: 0.24),
     DropItemType.coin: Paint()
       ..color = GameConstants.hudGoldColor.withValues(alpha: 0.24),
+    DropItemType.trainingPoint: Paint()
+      ..color = GameConstants.pixelCyan.withValues(alpha: 0.32),
   };
 
   ItemComponent({
