@@ -12,12 +12,18 @@ import 'package:huit_deadline/ui/game_screen.dart';
 import 'package:huit_deadline/ui/widgets/game_controls.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:huit_deadline/services/progression_service.dart';
+import 'package:huit_deadline/services/control_settings_service.dart';
+import 'package:huit_deadline/services/adventure_service.dart';
 
 void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     ProgressionService.useForTesting(ProgressionService());
     await ProgressionService.instance.init();
+    ControlSettingsService.useForTesting(ControlSettingsService());
+    await ControlSettingsService.instance.init();
+    AdventureService.useForTesting(AdventureService());
+    await AdventureService.instance.init();
   });
   testWidgets('VirtualJoystick updates direction and resets on release', (
     tester,
@@ -183,7 +189,7 @@ void main() {
     expect(find.byType(ShootButton), findsOneWidget);
     expect(find.byType(DashButton), findsOneWidget);
     expect(find.byType(WeaponSwitchButton), findsOneWidget);
-    expect(find.textContaining('05:00'), findsOneWidget);
+    expect(find.textContaining('02:00'), findsOneWidget);
     expect(find.textContaining('Tự bắn'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -367,59 +373,6 @@ void main() {
   );
 
   testWidgets(
-    'quickBossTest spawns stage Boss in under 1.5s without waiting 5 minutes',
-    (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      tester.view.physicalSize = const Size(854, 400);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      // [TẠM THỜI] Kiểm tra chế độ Test Boss nhanh với thời lượng mặc định 5 phút (300s)
-      final game = HuitDeadlineGame(
-        selectedClass: PlayerClassInfo.getByType(PlayerClassType.it),
-        selectedStage: StageInfo.availableStages[1],
-        quickBossTest: true,
-      );
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(body: GameWidget(game: game)),
-        ),
-      );
-
-      for (int i = 0; i < 60; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 25)),
-        );
-        await tester.pump(const Duration(milliseconds: 16));
-        if (game.player != null && game.player!.isMounted) {
-          break;
-        }
-      }
-
-      expect(game.player, isNotNull);
-      expect(game.isBossPhase, isTrue);
-      expect(game.remainingSurvivalSecondsNotifier.value, equals(0.0));
-
-      // Mô phỏng đúng 1.0s (< 1.5s): Boss phải xuất hiện ngay và không spawn quái thường
-      for (int i = 0; i < 20; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 40)),
-      );
-      await tester.pump(const Duration(milliseconds: 16));
-
-      expect(game.world.children.whereType<EnemyComponent>().isEmpty, isTrue);
-      final bosses = game.world.children.whereType<BossComponent>().toList();
-      expect(bosses.length, equals(1));
-      expect(bosses.first.stage.stageCode, equals('1-2'));
-      expect(bosses.first.size.x, equals(GameConstants.bossSize));
-    },
-  );
-
-  testWidgets(
     'HUD separates survival timer at top-center and replaces it with top-aligned Boss HP bar across 640x360 and 854x400',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
@@ -431,7 +384,7 @@ void main() {
         tester.view.physicalSize = viewport;
         tester.view.devicePixelRatio = 1.0;
 
-        // 1. Chế độ bình thường: hiện đồng hồ '05:00' riêng ở trên-giữa ngang hàng HUD người chơi, chưa có thanh máu Boss
+        // 1. Chế độ bình thường: hiện đồng hồ '02:00' riêng ở trên-giữa ngang hàng HUD người chơi, chưa có thanh máu Boss
         await tester.pumpWidget(
           MaterialApp(
             home: GameScreen(
@@ -451,7 +404,7 @@ void main() {
         expect(leftHudFinder, findsOneWidget);
         expect(timerFinder, findsOneWidget);
         expect(
-          find.descendant(of: timerFinder, matching: find.text('05:00')),
+          find.descendant(of: timerFinder, matching: find.text('02:00')),
           findsOneWidget,
         );
         expect(bossBarFinder, findsNothing);
@@ -462,54 +415,37 @@ void main() {
         expect((timerTop - leftHudTop).abs(), lessThanOrEqualTo(2.0));
         expect(tester.takeException(), isNull);
 
-        // 2. Mở Pause -> bấm '[TẠM] GỌI BOSS NGAY' (>= 48dp): đồng hồ biến mất, thanh máu Boss thay thế đúng vị trí ngang hàng HUD người chơi
+        // Hết thời gian sinh tồn mới chuyển sang pha boss; không còn nút test.
         await tester.tap(find.byIcon(Icons.pause_rounded));
         await tester.pump();
-
-        final quickBossBtn = find.byKey(const Key('pause_quick_boss_button'));
-        expect(quickBossBtn, findsOneWidget);
-        expect(tester.getSize(quickBossBtn).height, greaterThanOrEqualTo(48.0));
-
-        await tester.tap(quickBossBtn);
+        expect(find.byKey(const Key('pause_quick_boss_button')), findsNothing);
+        await tester.tap(find.text('TIẾP TỤC'));
         await tester.pump();
-
-        expect(find.text('TẠM DỪNG TRẬN ĐẤU'), findsNothing);
+        final game =
+            tester
+                    .widget<GameWidget>(
+                      find.byWidgetPredicate((w) => w is GameWidget),
+                    )
+                    .game
+                as HuitDeadlineGame;
+        for (var i = 0; i < 120 && game.player?.isMounted != true; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        game.elapsedSurvivalSeconds = game.survivalDurationSeconds;
+        game.update(1 / 60);
+        await tester.pump();
         expect(timerFinder, findsNothing);
         expect(bossBarFinder, findsOneWidget);
-
-        final bossBarTopFromPause = tester.getTopLeft(bossBarFinder).dy;
+        expect(find.text('TEST BOSS'), findsNothing);
         expect(
-          (bossBarTopFromPause - leftHudTop).abs(),
+          (tester.getTopLeft(bossBarFinder).dy - leftHudTop).abs(),
           lessThanOrEqualTo(2.0),
         );
         expect(tester.takeException(), isNull);
-
-        // 3. Chế độ quickBossTest: hiện chip 'Màn 1-1' + 'TEST BOSS', đồng hồ biến mất, thanh máu Boss căn ngang hàng HUD người chơi
-        await tester.pumpWidget(
-          MaterialApp(
-            home: GameScreen(
-              key: ValueKey('quick_boss_${viewport.width.toInt()}'),
-              selectedClass: PlayerClassInfo.getByType(PlayerClassType.it),
-              selectedStage: StageInfo.availableStages.first,
-              quickBossTest: true,
-            ),
-          ),
-        );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 50));
-
-        expect(find.text('Màn 1-1'), findsOneWidget);
-        expect(find.text('TEST BOSS'), findsOneWidget);
-        expect(timerFinder, findsNothing);
-        expect(bossBarFinder, findsOneWidget);
-
-        final quickLeftHudTop = tester.getTopLeft(leftHudFinder).dy;
-        final quickBossBarTop = tester.getTopLeft(bossBarFinder).dy;
-        expect(
-          (quickBossBarTop - quickLeftHudTop).abs(),
-          lessThanOrEqualTo(2.0),
-        );
-        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
       }
     },
   );

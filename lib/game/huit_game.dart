@@ -10,20 +10,25 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../components/arena_background.dart';
+import '../components/arena_mechanics.dart';
 import '../components/boss_component.dart';
 import '../components/boss_reward_components.dart';
 import '../components/bullet_component.dart';
 import '../components/combat_vfx_layer.dart';
+import '../components/combat_field_layer.dart';
 import '../components/enemy_component.dart';
 import '../components/item_component.dart';
 import '../components/player_component.dart';
 import '../constants.dart';
 import '../models/player_class.dart';
 import '../models/progression.dart';
+import '../models/run_features.dart';
+import 'run_session.dart';
 import '../models/stage_info.dart';
 import '../models/weapon_config.dart';
 import '../services/stage_progress_service.dart';
 import '../services/progression_service.dart';
+import '../services/control_settings_service.dart';
 import '../utils/pixel_sprite_cache.dart';
 
 /// Trạng thái kết quả ván chơi
@@ -36,22 +41,32 @@ class HuitDeadlineGame extends FlameGame
   final PlayerClassInfo selectedClass;
   final StageInfo selectedStage;
   final double survivalDurationSeconds;
-  // [TẠM THỜI] Hỗ trợ test Boss nhanh: bật true để vào thẳng pha Boss không cần chờ 5 phút
-  final bool quickBossTest;
   final ProgressionService progression;
+  final RunMode runMode;
+  final RunCheckpoint? resumeCheckpoint;
+  late final RunSession session = RunSession(this);
+  late ArenaMechanics arena;
+  String get runId => _runId;
+  double get combatSeconds => session.seconds;
+  RunEvent? get activeEvent => session.activeEvent;
+  bool get isChoosingEvent => session.eventOffer.value != null;
+  bool get isChoosingDecision => isChoosingUpgrade || isChoosingEvent;
+  bool hasRestoredCheckpoint = false;
+  bool bossBackpackOpened = false;
+  Vector2? bossRewardPosition;
+
+  ControlSettingsService get controls => ControlSettingsService.instance;
   MatchLoadout _loadout = const MatchLoadout();
   MatchLoadout get loadout => _loadout;
   static int _runSequence = 0;
   String _runId = '${DateTime.now().microsecondsSinceEpoch}-${_runSequence++}';
 
   Future<bool> banking = Future.value(true);
-  Future<bool> bankCoins() => banking = quickBossTest
-      ? Future.value(true)
-      : progression.bankRun(
-          _runId,
-          coinCount,
-          trainingTotal: trainingPointsCount,
-        );
+  Future<bool> bankCoins() => banking = progression.bankRun(
+    _runId,
+    coinCount,
+    trainingTotal: trainingPointsCount,
+  );
   final math.Random _rng = math.Random();
 
   int score = 0;
@@ -59,14 +74,25 @@ class HuitDeadlineGame extends FlameGame
   int coinCount = 0;
   int trainingPointsCount = 0;
   int killCount = 0;
-  static const int upgradeKillTarget = 50;
+  static const int upgradeKillTarget = 20;
+  static const int maxRunUpgrades = 4;
+  int get nextUpgradeTarget =>
+      upgradeKillTarget *
+      (_player?.upgradeCount == null ? 1 : _player!.upgradeCount + 1);
+  int get currentUpgradeTarget => _currentUpgradeTarget;
   bool isAwaitingReturnPortal = false;
-  bool _upgradeOffered = false;
+  int _currentUpgradeTarget = 0;
   bool _resumeAfterUpgrade = false;
   bool _uiPausedBeforeUpgrade = false;
   final ValueNotifier<List<RunUpgrade>> upgradeChoicesNotifier = ValueNotifier(
     const [],
   );
+  final ValueNotifier<List<RunUpgrade>> runUpgradesNotifier = ValueNotifier(
+    const [],
+  );
+  final ValueNotifier<String> bossHintNotifier = ValueNotifier('');
+  final ValueNotifier<double> classSkillCooldownNotifier = ValueNotifier(0);
+  final ValueNotifier<bool> classSkillAvailableNotifier = ValueNotifier(true);
   final ValueNotifier<RunUpgrade?> selectedUpgradeNotifier = ValueNotifier(
     null,
   );
@@ -106,6 +132,8 @@ class HuitDeadlineGame extends FlameGame
 
   // Object Pool cho đạn để tái sử dụng thay vì new/GC liên tục
   final List<BulletComponent> _bulletPool = [];
+  final Set<BulletComponent> _pendingBullets = {};
+  late CombatFieldLayer combatFields;
   bool _isResettingOrDisposing = false;
 
   // Lớp VFX dùng pool (hạt hiệu ứng, bong bóng, laser, vệt chém, số sát thương)
@@ -171,10 +199,16 @@ class HuitDeadlineGame extends FlameGame
   HuitDeadlineGame({
     required this.selectedClass,
     StageInfo? selectedStage,
-    this.survivalDurationSeconds = GameConstants.survivalDurationSeconds,
-    this.quickBossTest = false,
+    double? survivalDurationSeconds,
+    this.runMode = RunMode.standard,
+    this.resumeCheckpoint,
     ProgressionService? progression,
-  }) : progression = progression ?? ProgressionService.instance,
+  }) : survivalDurationSeconds =
+           survivalDurationSeconds ??
+           (runMode == RunMode.resit
+               ? 90
+               : GameConstants.survivalDurationSeconds),
+       progression = progression ?? ProgressionService.instance,
        selectedStage = selectedStage ?? StageInfo.defaultStage;
 
   // --- Sprite Cache Getters ---
@@ -192,8 +226,25 @@ class HuitDeadlineGame extends FlameGame
   @override
   FutureOr<void> onLoad() async {
     await super.onLoad();
+    await controls.init();
+    if (resumeCheckpoint != null) _runId = resumeCheckpoint!.runId;
+    await session.initialize();
+    await progression.init();
     try {
-      _loadout = await progression.beginMatch(practice: quickBossTest);
+      _loadout = resumeCheckpoint != null
+          ? MatchLoadout.fromJson(resumeCheckpoint!.data['loadout'] as Map)
+          : runMode == RunMode.standard
+          ? await progression.beginMatch(hero: selectedClass.type)
+          : runMode == RunMode.lightPack
+          ? const MatchLoadout()
+          : MatchLoadout(
+              penLevel: progression.loadoutFor(selectedClass.type).penLevel,
+              armorLevel: progression.loadoutFor(selectedClass.type).armorLevel,
+              bootsLevel: progression.loadoutFor(selectedClass.type).bootsLevel,
+              trainingPerks: progression
+                  .loadoutFor(selectedClass.type)
+                  .trainingPerks,
+            );
     } catch (error) {
       debugPrint('HuitDeadlineGame.beginMatch error: $error');
       _loadout = const MatchLoadout();
@@ -222,6 +273,7 @@ class HuitDeadlineGame extends FlameGame
       GameConstants.weaponLaptopPath,
       GameConstants.weaponUsbPath,
       GameConstants.weaponBobaPath,
+      GameConstants.weaponTextbookPath,
       GameConstants.enemyDeadlinePath,
       GameConstants.enemyEmailPath,
       GameConstants.enemyQuizPath,
@@ -279,6 +331,10 @@ class HuitDeadlineGame extends FlameGame
 
   void _setupWorldEntities() {
     world.add(ArenaBackgroundComponent());
+    arena = ArenaMechanics(selectedStage.id);
+    world.add(arena);
+    combatFields = CombatFieldLayer();
+    world.add(combatFields);
 
     final vfxLayer = CombatVfxLayerComponent();
     _vfxLayer = vfxLayer;
@@ -300,11 +356,187 @@ class HuitDeadlineGame extends FlameGame
     camera.viewfinder.anchor = Anchor.center;
     _updateCameraZoom();
     _syncCameraToPlayer(0.0);
+  }
 
-    // [TẠM THỜI] Hỗ trợ test Boss nhanh: bỏ qua 5 phút sinh tồn, gọi Boss sau ~0.6 giây
-    if (quickBossTest) {
-      _transitionToBossPhase(introDelay: 0.6);
+  void onPlayerReady() => session.onPlayerReady();
+
+  Map<String, dynamic> captureCombatState() {
+    final alive = enemies.where((e) => !e.isDead && !e.isVanishing).toList();
+    return {
+      'spawnIn': _enemySpawnTimer,
+      'bossSpawned': _bossSpawned,
+      'bossIntro': _bossIntroDelayTimer,
+      'arena': arena.checkpoint(),
+      'fields': combatFields.checkpoint(),
+      'enemies': [for (final e in alive) e.checkpoint()],
+      'bullets': [
+        for (final b in [...activeBullets, ..._pendingBullets])
+          if (b.checkpoint(alive) case final Map<String, dynamic> data) data,
+      ],
+      if (boss != null && !boss!.isDead) 'boss': boss!.checkpoint(),
+    };
+  }
+
+  void offerRestoredUpgrade(RunCheckpoint cp) {
+    if (isBossPhase) return;
+    _offerUpgradeIfReady();
+    if (!isChoosingUpgrade || cp.data['upgradeOffer'] is! List) return;
+    final saved = <RunUpgrade>[];
+    for (final name in cp.data['upgradeOffer'] as List) {
+      final card = RunUpgrade.values.where((u) => u.name == name).firstOrNull;
+      if (card != null && !player!.hasUpgrade(card) && !saved.contains(card))
+        saved.add(card);
     }
+    if (saved.isNotEmpty)
+      upgradeChoicesNotifier.value = List.unmodifiable(saved.take(3));
+  }
+
+  Future<void> restoreCheckpoint(RunCheckpoint cp) async {
+    hasRestoredCheckpoint = true;
+    final p = player!;
+    for (final name in cp.data['upgrades'] as List) {
+      for (final u in RunUpgrade.values) {
+        if (u.name == name) p.applyRunUpgrade(u);
+      }
+    }
+    p.restoreState(cp);
+    elapsedSurvivalSeconds = cp.number('elapsed');
+    coinCount = cp.number('coins').toInt();
+    coinCountNotifier.value = coinCount;
+    score = cp.number('score').toInt();
+    scoreNotifier.value = score;
+    killCount = cp.number('kills').toInt();
+    killCountNotifier.value = killCount;
+    trainingPointsCount = cp.number('training').toInt();
+    trainingPointsNotifier.value = trainingPointsCount;
+    _lastDisplayedSurvivalSeconds = -1;
+    remainingSurvivalSecondsNotifier.value = math.max(
+      0,
+      survivalDurationSeconds - elapsedSurvivalSeconds,
+    );
+    arena.clock = cp.number('seconds');
+    final combat = cp.data['combat'] is Map
+        ? Map<String, dynamic>.from(cp.data['combat'])
+        : <String, dynamic>{};
+    _enemySpawnTimer = combat.number('spawnIn', .8);
+    final phase = cp.data['phase'];
+    if (phase == 'boss') {
+      if (combat.isEmpty) {
+        _transitionToBossPhase();
+      } else {
+        isBossPhase = true;
+        isBossPhaseNotifier.value = true;
+        _bossIntroDelayTimer = combat.number('bossIntro', .7);
+        final data = combat['boss'];
+        _bossSpawned = data is Map;
+        showBossWarningNotifier.value = !_bossSpawned;
+        if (data is Map) {
+          final state = Map<String, dynamic>.from(data);
+          final restoredBoss = BossComponent(
+            position: Vector2(state.number('x', 640), state.number('y', 400)),
+            stage: selectedStage,
+            savedState: state,
+          );
+          _boss = restoredBoss;
+          world.add(restoredBoss);
+        }
+      }
+    } else if (phase == 'backpack' || phase == 'portal') {
+      isBossPhase = true;
+      _bossSpawned = true;
+      isBossPhaseNotifier.value = true;
+      isAwaitingReturnPortal = true;
+      bossHpNotifier.value = 0;
+      bossBackpackOpened = phase == 'portal';
+      bossRewardPosition = Vector2(
+        cp.number('rewardX', 640),
+        cp.number('rewardY', 640),
+      );
+      if (bossBackpackOpened) {
+        final pos = bossRewardPosition!;
+        world.add(
+          ReturnPortalComponent(
+            position: Vector2(
+              pos.x,
+              (pos.y - 110).clamp(
+                GameConstants.arenaPlayableMargin + 80,
+                GameConstants.arenaHeight -
+                    GameConstants.arenaPlayableMargin -
+                    80,
+              ),
+            ),
+          ),
+        );
+      } else {
+        world.add(BossBackpackComponent(position: bossRewardPosition!.clone()));
+      }
+      rewardPromptNotifier.value = bossBackpackOpened
+          ? 'Nhặt phần thưởng rồi bước vào cổng về sảnh'
+          : 'Tiến lại mở Balo lớn';
+    }
+    for (final raw in (cp.data['items'] as List? ?? [])) {
+      if (raw is! Map || raw['x'] is! num || raw['y'] is! num) continue;
+      for (final type in DropItemType.values) {
+        if (type.name == raw['type']) {
+          _queueItem(
+            ItemComponent(
+              position: Vector2(
+                (raw['x'] as num).toDouble(),
+                (raw['y'] as num).toDouble(),
+              ),
+              type: type,
+            )..restoreCheckpoint(Map<String, dynamic>.from(raw)),
+          );
+        }
+      }
+    }
+    final restoredEnemies = <EnemyComponent>[];
+    for (final row
+        in combat.records('enemies').take(GameConstants.maxEnemies)) {
+      if (row.number('hp', 1) <= 0) continue;
+      final enemy = EnemyComponent.fromCheckpoint(row);
+      restoredEnemies.add(enemy);
+      world.add(enemy);
+    }
+    await ready();
+    if (session.ended) return;
+    if (combat['arena'] is Map) {
+      arena.restoreCheckpoint(Map<String, dynamic>.from(combat['arena']));
+    }
+    if (combat['fields'] is Map) {
+      combatFields.restoreCheckpoint(
+        Map<String, dynamic>.from(combat['fields']),
+      );
+    }
+    for (final d
+        in combat.records('bullets').take(GameConstants.maxActiveBullets)) {
+      final bullet = spawnBullet(
+        x: d.number('x'),
+        y: d.number('y'),
+        dirX: d.number('dx', 1),
+        dirY: d.number('dy'),
+        damage: d.number('damage'),
+        speed: d.number('speed'),
+        color: Color(d.number('color', 0xFFFFFFFF).toInt()),
+        secondaryColor: Color(d.number('secondary', 0xFFFFFFFF).toInt()),
+        maxDistance: d.number('range', 640),
+        isEnemyBullet: d['enemy'] == true,
+        bulletRadius: d.number('radius', 8),
+        visualStyle: BulletVisualStyle.values.firstWhere(
+          (v) => v.name == d['style'],
+          orElse: () => BulletVisualStyle.standard,
+        ),
+        remainingBounces: d.number('bounces').toInt(),
+        remainingPierces: d.number('pierces').toInt(),
+        slowOnHit: d['slow'] == true,
+        seekOnBounce: d['seek'] == true,
+        healOnHit: d.number('heal'),
+        bubbleOnHit: d['bubble'] == true,
+        knockback: d.number('knockback', 7),
+      );
+      bullet?.restoreCheckpoint(d, restoredEnemies);
+    }
+    await ready();
   }
 
   /// Tính mức zoom camera tự động theo chiều cao màn hình chuẩn (~400dp)
@@ -386,7 +618,15 @@ class HuitDeadlineGame extends FlameGame
     enemies.remove(enemy);
   }
 
+  final List<ItemComponent> _pendingItems = [];
+  List<ItemComponent> get checkpointItems => [...items, ..._pendingItems];
+  void _queueItem(ItemComponent item) {
+    _pendingItems.add(item);
+    world.add(item);
+  }
+
   void registerItem(ItemComponent item) {
+    _pendingItems.remove(item);
     items.add(item);
   }
 
@@ -395,10 +635,12 @@ class HuitDeadlineGame extends FlameGame
   }
 
   void registerBullet(BulletComponent bullet) {
+    _pendingBullets.remove(bullet);
     activeBullets.add(bullet);
   }
 
   void unregisterBullet(BulletComponent bullet) {
+    _pendingBullets.remove(bullet);
     activeBullets.remove(bullet);
   }
 
@@ -416,12 +658,18 @@ class HuitDeadlineGame extends FlameGame
     double bulletRadius = 8.0,
     BulletVisualStyle visualStyle = BulletVisualStyle.standard,
     int remainingBounces = 0,
+    int remainingPierces = 0,
+    bool slowOnHit = false,
+    bool seekOnBounce = false,
     double healOnHit = 0.0,
     bool bubbleOnHit = false,
     double knockback = 7.0,
     Color secondaryColor = GameConstants.pixelHuitBlue,
+    double? collisionStartX,
+    double? collisionStartY,
   }) {
-    if (activeBullets.length >= GameConstants.maxActiveBullets) {
+    if (activeBullets.length + _pendingBullets.length >=
+        GameConstants.maxActiveBullets) {
       return null;
     }
 
@@ -451,6 +699,9 @@ class HuitDeadlineGame extends FlameGame
         bulletRadius: bulletRadius,
         visualStyle: visualStyle,
         remainingBounces: remainingBounces,
+        remainingPierces: remainingPierces,
+        slowOnHit: slowOnHit,
+        seekOnBounce: seekOnBounce,
         healOnHit: healOnHit,
         bubbleOnHit: bubbleOnHit,
         knockback: knockback,
@@ -469,12 +720,19 @@ class HuitDeadlineGame extends FlameGame
         bulletRadius: bulletRadius,
         visualStyle: visualStyle,
         remainingBounces: remainingBounces,
+        remainingPierces: remainingPierces,
+        slowOnHit: slowOnHit,
+        seekOnBounce: seekOnBounce,
         healOnHit: healOnHit,
         bubbleOnHit: bubbleOnHit,
         knockback: knockback,
       );
     }
 
+    if (!isEnemyBullet && collisionStartX != null && collisionStartY != null) {
+      bullet.startCollisionAt(collisionStartX, collisionStartY);
+    }
+    _pendingBullets.add(bullet);
     world.add(bullet);
     return bullet;
   }
@@ -650,7 +908,12 @@ class HuitDeadlineGame extends FlameGame
       return;
     }
 
-    // 2. Cơ chế đồng hồ Sinh tồn 5 phút -> Quái biến mất -> Boss xuất hiện
+    _offerUpgradeIfReady();
+    if (isChoosingDecision) return;
+    session.update(dt);
+    if (isChoosingEvent) return;
+
+    // 2. Cơ chế đồng hồ Sinh tồn -> Quái biến mất -> Boss xuất hiện
     if (!isBossPhase) {
       elapsedSurvivalSeconds += dt;
       final remaining = math.max(
@@ -674,7 +937,10 @@ class HuitDeadlineGame extends FlameGame
         _spawnNormalEnemyWave();
         final progress = (elapsedSurvivalSeconds / survivalDurationSeconds)
             .clamp(0.0, 1.0);
-        _enemySpawnTimer = 1.45 - progress * 0.87;
+        _enemySpawnTimer =
+            (1.45 - progress * 0.87) /
+            ((1 + .09 * ((_player?.upgradeCount ?? 0) + loadout.buffs.length)) *
+                session.spawnScale);
       }
     } else if (!_bossSpawned) {
       _bossIntroDelayTimer -= dt;
@@ -699,7 +965,8 @@ class HuitDeadlineGame extends FlameGame
       1.0,
     );
     final batchSize = progress > 0.65 ? 2 : 1;
-    final difficultyScale = 1.0 + progress * 0.65;
+    final threat = (_player?.upgradeCount ?? 0) + loadout.buffs.length;
+    final difficultyScale = 1.0 + progress * 0.65 + threat * .07;
     final px = activePlayer.position.x;
     final py = activePlayer.position.y;
     // Giữ vị trí spawn quái hoàn toàn bên trong sàn chiến đấu (tránh spawn kẹt vào tường/bàn)
@@ -727,6 +994,17 @@ class HuitDeadlineGame extends FlameGame
         sy = (py + math.sin(fallbackAngle) * 300.0).clamp(margin, maxY);
       }
 
+      for (
+        var attempt = 0;
+        attempt < 8 && arena.isBlocked(sx, sy, GameConstants.enemySize * .5);
+        attempt++
+      ) {
+        final retryAngle = angle + (attempt + 1) * math.pi / 4;
+        sx = (px + math.cos(retryAngle) * distance).clamp(margin, maxX);
+        sy = (py + math.sin(retryAngle) * distance).clamp(margin, maxY);
+      }
+      if (arena.isBlocked(sx, sy, GameConstants.enemySize * .5)) continue;
+
       final typeRoll = _rng.nextDouble();
       final NormalEnemyType enemyType;
       if (typeRoll < 0.50) {
@@ -737,7 +1015,9 @@ class HuitDeadlineGame extends FlameGame
         enemyType = NormalEnemyType.quiz;
       }
 
-      final spawnElite = elapsedSurvivalSeconds >= 20.0 && _rng.nextDouble() < 0.16;
+      final spawnElite =
+          elapsedSurvivalSeconds >= 20.0 &&
+          _rng.nextDouble() < .16 + .025 * threat;
       world.add(
         EnemyComponent(
           position: Vector2(sx, sy),
@@ -747,14 +1027,6 @@ class HuitDeadlineGame extends FlameGame
         ),
       );
     }
-  }
-
-  // [TẠM THỜI] Hỗ trợ test Boss nhanh: gọi Boss ngay lập tức khi đang ở pha sinh tồn 5 phút
-  void triggerQuickBossForTest() {
-    if (isGameOver || isVictory || isBossPhase) {
-      return;
-    }
-    _transitionToBossPhase(introDelay: 0.6);
   }
 
   void _transitionToBossPhase({double introDelay = 1.6}) {
@@ -768,6 +1040,7 @@ class HuitDeadlineGame extends FlameGame
     showBossWarningNotifier.value = true;
     _bossIntroDelayTimer = introDelay;
     triggerScreenShake(intensity: 6.0, duration: 0.4);
+    session.beginBoss();
 
     for (int i = enemies.length - 1; i >= 0; i--) {
       enemies[i].vanishAndDisappear();
@@ -811,6 +1084,10 @@ class HuitDeadlineGame extends FlameGame
     final bossComp = BossComponent(
       position: Vector2(bx, by),
       stage: selectedStage,
+      strength:
+          1 +
+          .08 * ((_player?.upgradeCount ?? 0) + loadout.buffs.length) +
+          .08 * session.evolutions.value.length,
     );
     _boss = bossComp;
     bossMaxHpNotifier.value = bossComp.maxHp;
@@ -820,22 +1097,24 @@ class HuitDeadlineGame extends FlameGame
   }
 
   void setMoveDirection(Vector2 direction) {
-    if (isChoosingUpgrade) return;
+    if (isChoosingDecision) return;
     _player?.setMoveDirection(direction);
   }
 
   void setShooting(bool active, {Vector2? aimDirection}) {
-    if (isChoosingUpgrade) return;
+    if (isChoosingDecision) return;
     _player?.setShooting(active, aimDirection: aimDirection);
   }
 
   bool triggerDash() {
-    if (isChoosingUpgrade) return false;
+    if (isChoosingDecision) return false;
     return _player?.triggerDash() ?? false;
   }
 
+  bool triggerClassSkill() => _player?.triggerClassSkill() ?? false;
+
   void switchWeapon() {
-    if (isChoosingUpgrade) return;
+    if (isChoosingDecision) return;
     _player?.switchWeapon();
   }
 
@@ -878,45 +1157,53 @@ class HuitDeadlineGame extends FlameGame
       _simulationAccumulator = 0;
       _clearScreenShake();
       unawaited(bankCoins());
+      unawaited(session.saveCheckpoint());
     }
     super.lifecycleStateChange(state);
   }
 
-  void onEnemyKilledAt(
-    double x,
-    double y,
-    int points, {
-    bool isElite = false,
-  }) {
+  void _offerUpgradeIfReady() {
+    final p = _player;
+    if (p == null ||
+        !p.isMounted ||
+        isChoosingDecision ||
+        isGameOver ||
+        isVictory ||
+        isAwaitingReturnPortal ||
+        p.upgradeCount >= maxRunUpgrades ||
+        killCount < nextUpgradeTarget) {
+      return;
+    }
+    _currentUpgradeTarget = nextUpgradeTarget;
+    _resumeAfterUpgrade = !paused && !isPausedByUi;
+    _uiPausedBeforeUpgrade = isPausedByUi;
+    clearPlayerInput();
+    isPausedByUi = true;
+    pauseEngine();
+    final options = RunUpgrade.values.where((u) => !p.hasUpgrade(u)).toList()
+      ..shuffle(_rng);
+    upgradeChoicesNotifier.value = List.unmodifiable(options.take(3));
+  }
+
+  void onEnemyKilledAt(double x, double y, int points, {bool isElite = false}) {
     if (_isResettingOrDisposing || isGameOver || isVictory) return;
     killCount++;
     killCountNotifier.value = killCount;
     addScore(points);
 
-    if (!_upgradeOffered &&
-        killCount >= upgradeKillTarget &&
-        _player?.isMounted == true) {
-      _upgradeOffered = true;
-      _resumeAfterUpgrade = !paused && !isPausedByUi;
-      _uiPausedBeforeUpgrade = isPausedByUi;
-      clearPlayerInput();
-      isPausedByUi = true;
-      pauseEngine();
-      final options = RunUpgrade.values.toList()..shuffle(_rng);
-      upgradeChoicesNotifier.value = List.unmodifiable(options.take(3));
-    }
+    _offerUpgradeIfReady();
 
     if (isElite) {
       // Quái Tinh Anh luôn rớt 2 Điểm Cộng + 1 vật phẩm hỗ trợ
       for (int i = 0; i < 2; i++) {
-        world.add(
+        _queueItem(
           ItemComponent(
             position: Vector2(x + (i == 0 ? -18.0 : 18.0), y),
             type: DropItemType.coin,
           ),
         );
       }
-      world.add(
+      _queueItem(
         ItemComponent(
           position: Vector2(x, y - 16.0),
           type: _rng.nextBool() ? DropItemType.coffee : DropItemType.noodle,
@@ -938,7 +1225,7 @@ class HuitDeadlineGame extends FlameGame
       } else {
         dropType = DropItemType.shield;
       }
-      world.add(ItemComponent(position: Vector2(x, y), type: dropType));
+      _queueItem(ItemComponent(position: Vector2(x, y), type: dropType));
     }
   }
 
@@ -962,14 +1249,18 @@ class HuitDeadlineGame extends FlameGame
     }
     if (!_player!.applyRunUpgrade(upgrade)) return false;
     clearPlayerInput();
-    selectedUpgradeNotifier.value = upgrade;
     isPausedByUi = _uiPausedBeforeUpgrade;
     upgradeChoicesNotifier.value = const [];
+    unawaited(session.saveCheckpoint());
     if (_resumeAfterUpgrade) resumeEngine();
     return true;
   }
 
   void onBossDefeated(Vector2 position) {
+    if (isAwaitingReturnPortal || isGameOver || isVictory) return;
+    combatFields.clearBossHazards();
+    bossRewardPosition = position.clone();
+    bossBackpackOpened = false;
     bossHpNotifier.value = 0.0;
     addScore(1500);
     isAwaitingReturnPortal = true;
@@ -981,16 +1272,20 @@ class HuitDeadlineGame extends FlameGame
     rewardPromptNotifier.value =
         'Boss đã gục! Tiến lại mở BALO LỚN để nhận Điểm Rèn Luyện & Điểm Cộng!';
     triggerScreenShake(intensity: 10.0, duration: 0.30);
+    unawaited(session.saveCheckpoint());
   }
 
   /// Khi sinh viên chạm mở Balo lớn rớt từ Boss:
   /// Rớt ra một ít Điểm Rèn Luyện + lượng lớn Điểm Cộng ngẫu nhiên + mở Cổng về Sảnh.
   void onBossBackpackOpened(Vector2 pos) {
+    if (bossBackpackOpened) return;
+    bossBackpackOpened = true;
     final trainingDropCount = 1 + _rng.nextInt(3); // 1..3 Điểm Rèn Luyện
-    final bonusDropCount = 7 + _rng.nextInt(5); // 7..11 Điểm Cộng (70..110 điểm cộng)
+    final bonusDropCount =
+        7 + _rng.nextInt(5); // 7..11 Điểm Cộng (70..110 điểm cộng)
     for (int i = 0; i < trainingDropCount; i++) {
       final a = (math.pi * 2 / trainingDropCount) * i;
-      world.add(
+      _queueItem(
         ItemComponent(
           position: Vector2(
             pos.x + math.cos(a) * 36.0,
@@ -1003,7 +1298,7 @@ class HuitDeadlineGame extends FlameGame
     for (int i = 0; i < bonusDropCount; i++) {
       final a = (math.pi * 2 / bonusDropCount) * i + 0.3;
       final dist = 54.0 + _rng.nextDouble() * 34.0;
-      world.add(
+      _queueItem(
         ItemComponent(
           position: Vector2(
             pos.x + math.cos(a) * dist,
@@ -1020,6 +1315,7 @@ class HuitDeadlineGame extends FlameGame
     world.add(ReturnPortalComponent(position: Vector2(pos.x, portalY)));
     rewardPromptNotifier.value =
         'Đã mở Balo! Nhặt điểm rồi bước vào CỔNG DỊCH CHUYỂN để về Sảnh!';
+    unawaited(session.saveCheckpoint());
   }
 
   void completeStageThroughPortal() {
@@ -1069,6 +1365,7 @@ class HuitDeadlineGame extends FlameGame
       return;
     }
     isGameOver = true;
+    unawaited(session.finish(false));
     unawaited(bankCoins());
     upgradeChoicesNotifier.value = const [];
     matchResultNotifier.value = GameMatchResult.gameOver;
@@ -1085,12 +1382,19 @@ class HuitDeadlineGame extends FlameGame
     addScore(500);
     matchResultNotifier.value = GameMatchResult.victory;
     checkAndSaveHighScore();
-    StageProgressService.instance.markStageCompleted(selectedStage);
+    if (runMode == RunMode.standard) {
+      StageProgressService.instance.markStageCompleted(selectedStage);
+    }
+    unawaited(session.finish(true));
   }
 
   void resetGame() {
     unawaited(bankCoins());
     _runId = '${DateTime.now().microsecondsSinceEpoch}-${_runSequence++}';
+    session.reset();
+    hasRestoredCheckpoint = true;
+    bossBackpackOpened = false;
+    bossRewardPosition = null;
     _loadout = MatchLoadout(
       penLevel: _loadout.penLevel,
       armorLevel: _loadout.armorLevel,
@@ -1115,7 +1419,11 @@ class HuitDeadlineGame extends FlameGame
     killCount = 0;
     isAwaitingReturnPortal = false;
     rewardPromptNotifier.value = null;
-    _upgradeOffered = false;
+    _currentUpgradeTarget = 0;
+    runUpgradesNotifier.value = const [];
+    bossHintNotifier.value = '';
+    classSkillCooldownNotifier.value = 0;
+    classSkillAvailableNotifier.value = true;
     _resumeAfterUpgrade = false;
     _uiPausedBeforeUpgrade = false;
     upgradeChoicesNotifier.value = const [];
@@ -1125,8 +1433,9 @@ class HuitDeadlineGame extends FlameGame
 
     playerHpNotifier.value = _loadout.statsFor(selectedClass).maxHp;
     playerMaxHpNotifier.value = playerHpNotifier.value;
-    playerBrainpowerNotifier.value =
-        _loadout.statsFor(selectedClass).maxBrainpower;
+    playerBrainpowerNotifier.value = _loadout
+        .statsFor(selectedClass)
+        .maxBrainpower;
     playerMaxBrainpowerNotifier.value = playerBrainpowerNotifier.value;
     trainingPointsNotifier.value = 0;
     shieldCountNotifier.value = 0;
@@ -1146,8 +1455,10 @@ class HuitDeadlineGame extends FlameGame
     _vfxLayer?.clearAll();
     enemies.clear();
     items.clear();
+    _pendingItems.clear();
     activeBullets.clear();
     _bulletPool.clear();
+    _pendingBullets.clear();
     world.removeAll(world.children.toList());
     _isResettingOrDisposing = false;
     _setupWorldEntities();
@@ -1158,7 +1469,7 @@ class HuitDeadlineGame extends FlameGame
     KeyEvent event,
     Set<LogicalKeyboardKey> keysPressed,
   ) {
-    if (isPausedByUi || isChoosingUpgrade) return KeyEventResult.handled;
+    if (isPausedByUi || isChoosingDecision) return KeyEventResult.handled;
     final key = event.logicalKey;
     final isMoveKey =
         key == LogicalKeyboardKey.keyW ||
@@ -1213,6 +1524,10 @@ class HuitDeadlineGame extends FlameGame
       triggerDash();
     }
 
+    if (key == LogicalKeyboardKey.keyR && event is KeyDownEvent) {
+      triggerClassSkill();
+    }
+
     if ((key == LogicalKeyboardKey.keyQ || key == LogicalKeyboardKey.keyE) &&
         event is KeyDownEvent) {
       switchWeapon();
@@ -1223,12 +1538,16 @@ class HuitDeadlineGame extends FlameGame
 
   @override
   void onRemove() {
+    unawaited(session.saveCheckpoint());
     unawaited(bankCoins());
+    session.dispose();
     _isResettingOrDisposing = true;
     enemies.clear();
     items.clear();
+    _pendingItems.clear();
     activeBullets.clear();
     _bulletPool.clear();
+    _pendingBullets.clear();
     spriteCache.dispose();
 
     playerHpNotifier.dispose();
@@ -1239,6 +1558,14 @@ class HuitDeadlineGame extends FlameGame
     dashCooldownTotalNotifier.dispose();
     upgradeChoicesNotifier.dispose();
     selectedUpgradeNotifier.dispose();
+    runUpgradesNotifier.dispose();
+    bossHintNotifier.dispose();
+    classSkillCooldownNotifier.dispose();
+    classSkillAvailableNotifier.dispose();
+    playerBrainpowerNotifier.dispose();
+    playerMaxBrainpowerNotifier.dispose();
+    trainingPointsNotifier.dispose();
+    rewardPromptNotifier.dispose();
     activeWeaponIndexNotifier.dispose();
     scoreNotifier.dispose();
     coinCountNotifier.dispose();

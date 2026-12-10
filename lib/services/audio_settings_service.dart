@@ -47,6 +47,16 @@ class AudioSettingsService extends ChangeNotifier with WidgetsBindingObserver {
   bool _disposed = false;
   int _sfxGeneration = 0;
 
+  static const sfxFiles = [
+    GameConstants.sfxShootAudio,
+    GameConstants.sfxDashAudio,
+    GameConstants.sfxUiAudio,
+    GameConstants.sfxLaserAudio,
+    GameConstants.sfxUsbAudio,
+    GameConstants.sfxBobaAudio,
+    GameConstants.sfxMeleeAudio,
+  ];
+
   bool get musicEnabled => _musicEnabled;
   bool get sfxEnabled => _sfxEnabled;
   double get musicVolume => _musicVolume;
@@ -83,7 +93,12 @@ class AudioSettingsService extends ChangeNotifier with WidgetsBindingObserver {
     return SoundEffectPool.create(
       file: file,
       duration: SoundEffectPool.wavDuration(bytes),
-      maxVoices: file == GameConstants.sfxShootAudio ? 3 : 1,
+      maxVoices: file == GameConstants.sfxShootAudio
+          ? 3
+          : (file == GameConstants.sfxUiAudio ||
+                    file == GameConstants.sfxDashAudio
+                ? 1
+                : 2),
     );
   }
 
@@ -99,11 +114,7 @@ class AudioSettingsService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _loadSfxPools() async {
-    for (final file in const [
-      GameConstants.sfxShootAudio,
-      GameConstants.sfxDashAudio,
-      GameConstants.sfxUiAudio,
-    ]) {
+    for (final file in sfxFiles) {
       if (_sfxPools.containsKey(file) || _failedSfx.contains(file)) continue;
       try {
         _sfxPools[file] = await _poolFactory(file);
@@ -138,14 +149,19 @@ class AudioSettingsService extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Bảng thông báo chỉ làm mất tiêu điểm; vẫn giữ nhạc và pool âm thanh.
+    if (state == AppLifecycleState.inactive) return;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
+      if (_sfxSuspended) return;
       _sfxSuspended = true;
       unawaited(releaseSfx());
+      if (_bgmStarted) unawaited(FlameAudio.bgm.pause());
     } else if (state == AppLifecycleState.resumed) {
       _sfxSuspended = false;
       unawaited(prepareSfx());
+      if (_bgmStarted) unawaited(ensureBgmPlaying());
     }
   }
 
@@ -176,7 +192,9 @@ class AudioSettingsService extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     try {
-      FlameAudio.bgm.initialize();
+      await FlameAudio.bgm.initialize();
+      // Service này quản lý vòng đời chung. Bgm mặc định dừng cả ở inactive.
+      WidgetsBinding.instance.removeObserver(FlameAudio.bgm);
       // BGM has no progress/seek UI; avoid a native position request every frame.
       FlameAudio.bgm.audioPlayer.positionUpdater = null;
       if (!_bgmStarted) {
@@ -251,14 +269,15 @@ class AudioSettingsService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void playUiClick() => _playSfx(GameConstants.sfxUiAudio);
-  void playShoot() {
+  void playShoot() => playWeaponSfx(GameConstants.sfxShootAudio);
+  void playWeaponSfx(String file) {
     // Giới hạn tần suất phát SFX bắn (>= 65ms) tránh nghẽn AudioTrack trên Android khi bắn liên thanh
     final now = DateTime.now().millisecondsSinceEpoch;
     if (now - _lastShootSfxMs < 65) {
       return;
     }
     _lastShootSfxMs = now;
-    _playSfx(GameConstants.sfxShootAudio);
+    _playSfx(sfxFiles.contains(file) ? file : GameConstants.sfxShootAudio);
   }
 
   void playDash() => _playSfx(GameConstants.sfxDashAudio);

@@ -88,12 +88,12 @@ flutter run --profile
 | **1. Bút Bi Thần Tốc** | Bắn nhanh (`5.0 phát/s`), sát thương ổn định, chính xác cao | Đạn mực 3 frame + vệt xanh ngắn phía sau + muzzle flash nhỏ |
 | **2. Laptop Laser Code** | **Giữ nút bắn nạp `0.4s`** rồi xả tia laser xuyên **mọi quái** trên đường thẳng | Cầu tụ năng lượng ở mũi máy + tia laser 4 bước glow + giật nhẹ camera |
 | **3. USB Phi Tiêu** | Ném xoay như shuriken, **nảy tường đấu trường tối đa 2 lần** & nảy qua quái, gây sát thương mỗi lần nảy | 4 frame xoay `90°` sắc nét + tia lửa vàng khi nảy tường/trúng đích |
-| **4. Trà Sữa Trân Châu** | Đạn trân châu nảy nhẹ, **mỗi lần bắn trúng quái hồi `+3 HP`** cho người chơi | Đạn trân châu bóng kem + nổ **hạt bong bóng rỗng** khi trúng |
+| **4. Trà Sữa Trân Châu** | Đạn trân châu nảy nhẹ, **tia chính hồi `2 HP`, tối đa một lần/0,5 giây** cho người chơi | Đạn trân châu bóng kem + nổ **hạt bong bóng rỗng** khi trúng |
 | **5. Giáo Trình Đại Cương** | Cận chiến vung theo **cung tròn ~130°**, đánh trúng toàn bộ quái trong tầm và **đẩy lùi mạnh (`36px`)** | Hoạt ảnh vung 4 frame + vệt quét cung tròn vàng/trắng |
 
 ---
 
-### Hướng dẫn cho người mới và phần thưởng 70 quái
+### Hướng dẫn cho người mới và nâng cấp trong trận
 
 - Khi mở ứng dụng: hiển thị nền **loading HUIT 2D riêng**, thanh tải và phần trăm trên sân gạch. Tiến trình tính theo các bước nạp thật: ảnh trang chủ/sảnh/nhân vật/bản đồ/icon trang bị, âm thanh, ví xu và tiến trình màn chơi; không thêm thời gian chờ giả.
 - Hoàn tất mới chuyển nhẹ sang **trang chủ HUIT 2D** và hiện **CHƠI** cùng cài đặt. Hướng dẫn mở sau khi nhấn CHƠI, không có nút ? ở trang chủ. Nút CHƠI nằm trong phần sân trống, không che nhân vật. Nếu tải tài nguyên lỗi có nút **Thử lại**; quay về `/start` trong phiên không chạy loading lại.
@@ -101,19 +101,30 @@ flutter run --profile
 - Kiểm tra riêng luồng loading/trang chủ: `flutter test test/startup_screen_test.dart`. Bao gồm ba kích thước ngang, tiến trình chờ dữ liệu thật, lỗi/thử lại, về trang chủ và rời màn khi còn đang tải.
 
 - Chỉ lần đầu nhấn **CHƠI** trên máy mới tự mở hướng dẫn 4 bước. Nhấn **Đã hiểu** hoặc đóng hướng dẫn để vào sảnh và lưu trạng thái đã xem; các lần mở game sau vào thẳng sảnh. Trong sảnh/trận vẫn xem lại được bằng nút **?** hoặc **Xem hướng dẫn chơi** trong menu tạm dừng. Trang chủ không có nút ?.
-- Nút **?** có cả trong sảnh và HUD trận đấu. Mở hướng dẫn/cài đặt sẽ dừng cảnh phía sau; đóng hộp thoại sẽ khôi phục trạng thái trước đó. Trong cài đặt, **Về màn hình đầu** kết thúc lượt hiện tại và quay về màn có nút **CHƠI**; **Thoát game** đóng game trên Android sau khi dừng âm thanh, không xóa tiến trình hoặc đổi cài đặt âm thanh.
-- Hạ **70 quái trong một trận** sẽ dừng cả trận đấu và đồng hồ, hiển thị **3 lựa chọn khác nhau được xáo ngẫu nhiên** từ 4 nâng cấp. Người chơi chọn đúng **1** rồi tiếp tục.
-- Các nâng cấp: sát thương **+15%**, máu tối đa **+20 và hồi 20 HP**, tốc độ di chuyển **+8%**, hoặc **giảm 1 giây hồi Dash**. Chỉ nhận một lần mỗi trận; chơi lại xóa toàn bộ buff, giữ trang bị lâu dài.
-- Giữ độ khó gốc: quái đã tăng máu dần theo thời gian tới **+65%**, boss có pha nổi giận. Một buff nhỏ không đồng nghĩa cần tăng đồng loạt máu/sát thương đối thủ. Các chỉ số cần tiếp tục cân bằng qua chơi thử.
+- Nút **?** có cả trong sảnh và HUD trận đấu. Cài đặt chia Âm thanh/Điều khiển; bố cục nút cho phép chồng lên nhau. Thoát game, về màn hình chính, nút Back và về sảnh từ tạm dừng đều có xác nhận. Hủy xác nhận sẽ giữ đúng trạng thái tạm dừng trước đó. Mở hướng dẫn/cài đặt sẽ dừng cảnh phía sau; đóng hộp thoại sẽ khôi phục trạng thái trước đó. Trong cài đặt, **Về màn hình đầu** lưu lượt hiện tại rồi quay về màn có nút **CHƠI**; **Thoát game** đóng game trên Android sau khi dừng âm thanh, không xóa tiến trình hoặc đổi cài đặt âm thanh.
+- Ở mốc **20/40/60/80 quái**, trận tạm dừng để chọn **1 trong 3 thẻ ngẫu nhiên**. Có 8 loại thẻ; tối đa 4 thẻ khác nhau mỗi lượt. Một số cặp tạo combo hoặc tiến hóa vũ khí.
+- Thẻ cải thiện sát thương, HP, Chất Xám, di chuyển, Dash, đạn phân nhánh, đạn nảy hoặc sách hộ vệ. Chơi lại xóa thẻ trong trận, giữ trang bị đã mua.
+- Đạn nảy giữ **70% sát thương** mỗi lần và không tiếp tục hút máu. Tia phụ chỉ gây **25% sát thương**, không hút máu. Các giới hạn này vẫn áp dụng khi tiến hóa.
+
+### Nội dung và tiến trình lượt chơi
+
+- **Bốn map:** phòng thi có bàn chặn người/đạn; thư viện có kệ sách tạo lối hẹp; phòng thí nghiệm có laser cảnh báo trước khi gây sát thương; căn tin có sàn ướt làm trượt chân. Quái bay vượt vật cản, quái mặt đất đi theo lối trống.
+- **Sự kiện:** có thể xuất hiện ở giây 30 và 75 khi còn đủ thời gian. Vỡ deadline yêu cầu sống đủ 25 giây và hạ 14 quái; Áp lực phòng thi yêu cầu sống đủ 25 giây và hạ 10 quái và tổng HP mất không quá 25%; Giữ phòng máy yêu cầu giữ vòng 12 giây/28 giây, ra ngoài bị tụt tiến độ. Nhận sự kiện tăng áp lực quái, không cộng buff miễn phí. Không đạt mục tiêu thì không nhận thưởng.
+- **Tiến hóa:** Bút đồ án (phân nhánh + nảy), Trà sữa băng giá (hộ vệ + Chất Xám), USB vòng xoáy (nảy + tốc độ), Laptop tăng áp (sát thương + Chất Xám), Giáo trình bảo hộ (hộ vệ + HP). Tiến hóa chỉ mở cho vũ khí nhân vật đang sở hữu. Xem tên thẻ và công thức trong **Hồ sơ sinh viên** ở nút cúp trong sảnh.
+- **Thành tựu:** thắng màn đầu, thắng bằng cả ba lớp, thắng boss không mất HP và khám phá ba tiến hóa. Thắng bằng cả ba lớp mở hào quang Vinh dự gồm huy chương, nguyệt quế, vòng sáng và tia lấp lánh; bật/tắt trong Hồ sơ, không cộng chỉ số. Hiệu ứng dùng Canvas, không blur hoặc sinh component mỗi frame.
+- **Tiếp tục trận:** tự lưu mỗi 15 giây, khi tạm dừng, chọn nâng cấp, chuyển pha, rời trận hoặc đưa app xuống nền. Chọn một map khi còn trận dở sẽ hỏi **Tiếp tục trận cũ / Chơi lượt mới**; Hồ sơ không còn nút tiếp tục. Lưu nhân vật, trang bị, thẻ, tài nguyên, thời gian và vật phẩm chưa nhặt. Khi tiếp tục, khôi phục vị trí/HP/đòn đang chuẩn bị của quái và boss, đạn đang bay, bẫy, cà phê, khiên và tuổi đồ rơi; không dọn lại thế trận. Bản lưu mới dùng snapshot phiên bản 2. Bản lưu phiên bản 1 chưa chứa quái/đạn nên không thể phục hồi phần dữ liệu chưa từng được ghi. Trận thắng/thua xóa mốc lưu; bắt đầu lượt mới thay lượt cũ.
+- **Sau khi hoàn thành đủ cả bốn màn 1-1 đến 1-4:** mở hai thử thách **Thi lại** (90 giây, quái nhanh hơn, boss nổi giận sớm) và **Không trang bị** (không trang bị hoặc vật phẩm ĐRL). Trận thường sinh tồn **120 giây** rồi gặp boss. Quái ra nhanh hơn theo số thẻ mang; boss tăng HP và nhịp tấn công theo sức mạnh bộ thẻ, vẫn giữ thời gian báo đòn. Kỷ lục điểm/thời gian của thử thách lưu riêng.
+- **Hình ảnh và âm thanh:** dùng lại sprite pixel hiện có, thay kích thước/ánh màu vũ khí khi tiến hóa, thêm bốn âm thanh ngắn cho laser/USB/trà sữa/cận chiến. SFX nạp qua pool, không tạo trình phát mỗi phát bắn.
+
+Logic mới chia vào `models/run_features.dart` (quy tắc), `game/run_session.dart` (trạng thái lượt), `components/arena_mechanics.dart` (địa hình), `services/adventure_service.dart` (lưu hồ sơ) và `ui/widgets/adventure_dialog.dart` (giao diện), `components/honor_aura.dart` (hào quang) và `ui/widgets/navigation_dialog.dart` (xác nhận điều hướng). Dữ liệu bổ sung nằm trong SharedPreferences ở khóa JSON `huit_adventure_v1`; chưa thêm mã hóa hoặc đồng bộ mạng.
 
 ### Ví xu, cửa hàng và chuẩn bị trước trận
 
 - Nút **CỬA HÀNG** trong sảnh hiển thị số xu đang có. Xu nhặt trong trận được chuyển vào ví khi kết thúc, rời trận hoặc đưa game xuống nền; thua vẫn giữ xu. Chống cộng trùng khi nhiều sự kiện lưu cùng xảy ra. Ví mới bắt đầu từ 0 vì các bản trước chưa lưu lịch sử xu.
-- Ba ô trang bị dùng chung cho ba sinh viên: **Bút xung điện** (120 xu, +6% sát thương/cấp), **Áo giáp thực hành** (100 xu, +10 HP/cấp), **Giày vượt deadline** (90 xu, +3% tốc độ/cấp). Mua xong cần nhấn **Trang bị**; có thể tháo ra. Các món bổ trợ chỉ số, không thay thế hai vũ khí riêng của nhân vật.
-- Tối đa cấp 3; nâng cấp 2 giá 1,5 lần giá mua, cấp 3 giá 2 lần. Bảng thông số và hồ sơ trong sảnh hiển thị chỉ số sau cộng trang bị và buff đã chuẩn bị. Trang bị không thay đổi chỉ số lớp nhân vật gốc.
-- **Buff trước trận:** xem 3 thẻ ngẫu nhiên, chọn 1 với 25 xu; thẻ thứ hai giá 50 xu. Tối đa 2 thẻ khác nhau, chỉ trừ xu khi chọn. Đóng/mở cửa hàng giữ nguyên bộ thẻ, không xáo lại miễn phí. Buff đã mua được giữ đến trận thường tiếp theo, tiêu khi vào trận, mất khi chơi lại. Mốc 70 quái vẫn cho thêm 1 lựa chọn miễn phí; hiệu ứng cùng loại cộng tiếp (Dash thấp nhất 6 giây).
-- Chế độ **[TẠM] BOSS** chỉ để đấu thử: không nhận xu lâu dài, không tiêu buff chuẩn bị. Trang bị vẫn áp dụng để thử chỉ số.
-- Toàn bộ ví, cấp trang bị, ô đang mang và buff chờ được lưu trong một bản ghi JSON bằng SharedPreferences. Giao dịch xếp hàng, chỉ cập nhật UI sau lưu thành công; không ghi ổ đĩa trong vòng lặp chiến đấu. Ảnh cửa hàng giải mã ở 128px và dùng cache.
+- Kho sở hữu mỗi món một bản, gán cho một nhân vật tại một thời điểm: **Bút xung điện** (120 xu, +6% sát thương/cấp), **Áo giáp thực hành** (100 xu, +10 HP/cấp), **Giày vượt deadline** (90 xu, +3% tốc độ/cấp). Mua xong vào **Kho** bằng cách chạm khung nhân vật ở góc trái sảnh để trang bị. Muốn chuyển món đồ sang lớp khác phải chọn lớp cũ trong Kho và tháo trước. Cửa hàng chỉ mua/nâng cấp, không có nút trang bị. Các món bổ trợ chỉ số, không thay thế hai vũ khí riêng của nhân vật.
+- Tối đa cấp 3; nâng cấp 2 giá 1,5 lần giá mua, cấp 3 giá 2 lần. Bảng thông số và hồ sơ trong sảnh hiển thị chỉ số sau cộng trang bị và vật phẩm ĐRL. Trang bị không thay đổi chỉ số lớp nhân vật gốc.
+- **Thẻ nâng cấp:** chỉ nhận trong trận ở các mốc hạ quái, không mua hoặc chuẩn bị thẻ tại sảnh. Bản cập nhật hoàn một lần 50 xu cho mỗi thẻ cửa hàng chưa dùng; giữ buff trong trận đã lưu để tiếp tục đúng trạng thái cũ. Dữ liệu kho chuyển sang inventoryVersion 3.
+- Toàn bộ ví, cấp trang bị, ô đang mang được lưu trong một bản ghi JSON bằng SharedPreferences. Giao dịch xếp hàng, chỉ cập nhật UI sau lưu thành công; không ghi ổ đĩa trong vòng lặp chiến đấu. Ảnh cửa hàng giải mã ở 128px và dùng cache.
 - Code mới tập trung trong `models/progression.dart`, `services/progression_service.dart`, `ui/widgets/workshop_dialog.dart`; kiểm thử trong `test/progression_test.dart`.
 - Ba ảnh 2D pixel PNG nền trong suốt được tạo bằng imagegen: `assets/images/item/gear_pen.png`, `gear_armor.png`, `gear_boots.png`. Chúng là icon trang bị trong cửa hàng và ô đang mang.
 - Không tăng số lượng quái/đạn, không tạo vật phẩm kinh nghiệm mới; phần thưởng được xét khi quái chết, không quét thêm danh sách ở mỗi frame.
@@ -157,6 +168,10 @@ flutter test test/performance_regression_test.dart
 
 # Kiểm tra âm thanh: cài đặt, SoundPool, tự thu hồi, lỗi và độ dài WAV
 flutter test test/audio_pool_test.dart
+
+# Địa hình, sự kiện, tiến hóa, thành tựu, lưu trận và thử thách
+flutter test test/adventure_features_test.dart
+flutter test test/run_state_inventory_test.dart
 
 # 4. Sinh lại toàn bộ sprite sheet PNG 16 màu (64x64 & Boss 96x96) bằng Python + Pillow
 pip install pillow
@@ -210,7 +225,7 @@ lib/
 │   └── pixel_sprite_cache.dart       # Cache SpriteAnimation 1 lần, bóng chân chung & frame hit-flash
 ├── game/
 │   ├── lobby_game.dart               # Sảnh chờ tương tác: di chuyển, đổi nhân vật & vào cổng chọn màn
-│   └── huit_game.dart                # Core FlameGame: Registry, Bullet Pool, sinh tồn 05:00 -> Boss
+│   └── huit_game.dart                # Core FlameGame: Registry, Bullet Pool, sinh tồn 02:00 -> Boss
 ├── components/
 │   ├── arena_background.dart         # Nền bản đồ ghi 1 lần ra ui.Picture
 │   ├── combat_vfx_layer.dart         # Object Pool cho hạt, bong bóng, muzzle flash, laser, vệt chém, sát thương

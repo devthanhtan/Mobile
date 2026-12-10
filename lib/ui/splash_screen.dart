@@ -1,15 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../constants.dart';
 import '../models/player_class.dart';
 import '../models/progression.dart';
 import '../services/audio_settings_service.dart';
 import '../services/progression_service.dart';
+import '../services/adventure_service.dart';
+import '../services/control_settings_service.dart';
 import '../services/stage_progress_service.dart';
 import 'cutscene_screen.dart';
 import 'main_menu_screen.dart';
 import 'widgets/audio_settings_dialog.dart';
 import 'widgets/game_help_dialog.dart';
+import 'widgets/navigation_dialog.dart';
 
 /// Startup loads real resources before revealing the HUIT home screen.
 class SplashScreen extends StatefulWidget {
@@ -62,6 +67,8 @@ class _SplashScreenState extends State<SplashScreen> {
       ),
       ('Đọc Điểm Cộng & trang bị', ProgressionService.instance.init),
       ('Đọc tiến trình học kì', StageProgressService.instance.init),
+      ('Đọc bố cục điều khiển', ControlSettingsService.instance.init),
+      ('Đọc checkpoint & thành tựu', AdventureService.instance.init),
     ];
     try {
       await _cacheImage(GameConstants.loadingBgAsset);
@@ -148,13 +155,44 @@ class _SplashScreenState extends State<SplashScreen> {
     );
   }
 
+  bool _exitDialogOpen = false;
+  Future<void> _requestExit() async {
+    if (_exitDialogOpen ||
+        kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+    _exitDialogOpen = true;
+    try {
+      final ok = await confirmGameNavigation(
+        context,
+        destination: 'exit',
+        title: 'Thoát game?',
+        message: 'Bạn có muốn thoát game không?',
+        confirmLabel: 'Thoát game',
+      );
+      if (ok) {
+        await AudioSettingsService.instance.suspendForExit();
+        await SystemNavigator.pop();
+      }
+    } finally {
+      _exitDialogOpen = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: GameConstants.backgroundColor,
-      body: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 350),
-        child: _buildScene(),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _requestExit();
+      },
+      child: Scaffold(
+        backgroundColor: GameConstants.backgroundColor,
+        body: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 350),
+          child: _buildScene(),
+        ),
       ),
     );
   }

@@ -44,6 +44,29 @@ class MatchLoadout {
     this.trainingPerks = const [],
   });
 
+  Map<String, dynamic> toJson() => {
+    'pen': penLevel,
+    'armor': armorLevel,
+    'boots': bootsLevel,
+    'buffs': buffs.map((e) => e.name).toList(),
+    'perks': trainingPerks.map((e) => e.name).toList(),
+  };
+  factory MatchLoadout.fromJson(Map data) => MatchLoadout(
+    penLevel: data['pen'] is num ? (data['pen'] as num).toInt().clamp(0, 3) : 0,
+    armorLevel: data['armor'] is num
+        ? (data['armor'] as num).toInt().clamp(0, 3)
+        : 0,
+    bootsLevel: data['boots'] is num
+        ? (data['boots'] as num).toInt().clamp(0, 3)
+        : 0,
+    buffs: RunUpgrade.values
+        .where((v) => (data['buffs'] as List? ?? []).contains(v.name))
+        .toList(),
+    trainingPerks: TrainingPerk.values
+        .where((v) => (data['perks'] as List? ?? []).contains(v.name))
+        .toList(),
+  );
+
   HeroStats statsFor(PlayerClassInfo hero) => HeroStats(
     maxHp:
         hero.maxHp +

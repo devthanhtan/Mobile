@@ -11,7 +11,7 @@ enum PlayerClassType {
   eco, // Kinh tế / Quản trị (Mũ vàng)
 }
 
-/// Nâng cấp ngẫu nhiên trong trận khi diệt đủ mốc 50 quái.
+/// Thẻ trong trận: mỗi thẻ chọn một lần, tối đa bốn thẻ mỗi lượt chơi.
 enum RunUpgrade {
   focus('Ôn đúng trọng tâm', 'Sát thương +15%', Icons.auto_stories_rounded),
   vitality(
@@ -29,12 +29,69 @@ enum RunUpgrade {
     'Tốc độ di chuyển +8%',
     Icons.directions_run_rounded,
   ),
-  reflex('Phản xạ sinh viên', 'Giảm 1 giây hồi Dash', Icons.bolt_rounded);
+  reflex('Phản xạ sinh viên', 'Giảm 1 giây hồi Dash', Icons.bolt_rounded),
+  splitShot(
+    'Ghi chú phân nhánh',
+    'Bút, USB, trà sữa thêm 2 tia phụ, mỗi tia 25% sát thương',
+    Icons.call_split_rounded,
+  ),
+  ricochet(
+    'Ý tưởng bật lại',
+    'Đạn nảy thêm 1 lần; mỗi lần nảy giữ 70% sát thương',
+    Icons.alt_route_rounded,
+  ),
+  orbit(
+    'Giáo trình hộ vệ',
+    'Một sách xoay quanh người, gây 12 sát thương mỗi nhịp chạm',
+    Icons.menu_book_rounded,
+  );
 
   final String title;
   final String description;
   final IconData icon;
   const RunUpgrade(this.title, this.description, this.icon);
+}
+
+enum ClassSkill {
+  it(
+    'Laptop hỗ trợ',
+    'Đặt laptop bắn quái trong 5 giây',
+    Icons.computer_rounded,
+    16,
+    16,
+    5,
+  ),
+  food(
+    'Vùng dinh dưỡng',
+    'Vùng 4 giây: đứng trong vùng để hồi máu, gây sát thương và làm chậm quái',
+    Icons.spa_rounded,
+    18,
+    14,
+    4,
+  ),
+  eco(
+    'Bảo hiểm rủi ro',
+    'Lá chắn 2 giây: đỡ đạn, phản sát thương quanh người',
+    Icons.shield_rounded,
+    20,
+    14,
+    2,
+  );
+
+  final String title;
+  final String description;
+  final IconData icon;
+  final double cooldown;
+  final double cost;
+  final double duration;
+  const ClassSkill(
+    this.title,
+    this.description,
+    this.icon,
+    this.cooldown,
+    this.cost,
+    this.duration,
+  );
 }
 
 /// Lớp lưu trữ thông tin chỉ số, vũ khí (Data + Strategy) và hình ảnh của từng class
@@ -79,9 +136,10 @@ class PlayerClassInfo {
     required this.themeColor,
   });
 
-  /// Mỗi lớp sinh viên dùng 1 vũ khí đặc trưng riêng kèm mức tiêu hao Chất Xám riêng.
-  List<WeaponInfo> get loadout => [primaryWeapon];
-  List<WeaponConfig> get weaponConfigs => [primaryWeapon];
+  /// HUD và nhân vật dùng chung hai slot, gồm cả vũ khí phụ của từng lớp.
+  List<WeaponInfo> get loadout => weaponConfigs;
+  List<WeaponConfig> get weaponConfigs => [primaryWeapon, secondaryWeapon];
+  ClassSkill get skill => ClassSkill.values[type.index];
 
   /// Danh sách 3 Class nhân vật Sinh viên HUIT trang bị đủ 5 vũ khí đặc trưng
   static const List<PlayerClassInfo> availableClasses = [
@@ -89,7 +147,7 @@ class PlayerClassInfo {
       type: PlayerClassType.it,
       name: 'Sinh Viên IT',
       department: 'Khoa Công Nghệ Thông Tin',
-      description: 'Kính cận code xuyên đêm! Sát thương +20%, Chất Xám dồi dào. Vũ khí riêng: Bút Bi Thần Tốc (1 Chất Xám/phát).',
+      description: 'Sát thương +20%, Chất Xám dồi dào. Bút Bi bắn nhanh (1 Chất Xám/phát); đổi sang Laptop để nạp laser xuyên mục tiêu (3 Chất Xám/phát).',
       spriteAssetPath: 'assets/images/${GameConstants.playerITPath}',
       flameSpritePath: GameConstants.playerITPath,
       initialWeaponName: 'Bút Bi Thần Tốc',
@@ -108,7 +166,7 @@ class PlayerClassInfo {
       type: PlayerClassType.food,
       name: 'Sinh Viên Thực Phẩm',
       department: 'Khoa Công Nghệ Thực Phẩm',
-      description: 'Kính bảo hộ Lab & HP cao (+40% HP). Vũ khí riêng: Trà Sữa Trân Châu hồi máu (1.5 Chất Xám/phát).',
+      description: 'Máu +40%. Trà Sữa bắn trúng hồi máu (1,5 Chất Xám/phát); đổi sang Giáo Trình để đánh gần và đẩy lùi quái.',
       spriteAssetPath: 'assets/images/${GameConstants.playerFoodPath}',
       flameSpritePath: GameConstants.playerFoodPath,
       initialWeaponName: 'Trà Sữa Trân Châu',
@@ -127,7 +185,7 @@ class PlayerClassInfo {
       type: PlayerClassType.eco,
       name: 'Sinh Viên Kinh Tế',
       department: 'Khoa Quản Trị Kinh Doanh',
-      description: 'Mũ vàng năng động, chạy nhanh +20%. Vũ khí riêng: USB Phi Tiêu nảy tường (2 Chất Xám/phát).',
+      description: 'Di chuyển nhanh. USB Phi Tiêu nảy tường (2 Chất Xám/phát); đổi sang Giáo Trình để đánh gần và đẩy lùi quái.',
       spriteAssetPath: 'assets/images/${GameConstants.playerEcoPath}',
       flameSpritePath: GameConstants.playerEcoPath,
       initialWeaponName: 'USB Phi Tiêu',

@@ -1,6 +1,8 @@
 import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../models/stage_info.dart';
 
 /// Quản lý tiến trình mở khóa màn chơi (phải vượt qua màn trước mới mở màn sau)
@@ -15,6 +17,9 @@ class StageProgressService extends ChangeNotifier {
   int _unlockedMaxIndex = 0; // Mặc định chỉ mở Màn 1-1 (index 0)
   final Set<String> _completedStageIds = {};
   bool _initialized = false;
+
+  bool get campaignCompleted =>
+      StageInfo.availableStages.every(isStageCompleted);
 
   int get unlockedMaxIndex => _unlockedMaxIndex;
   Set<String> get completedStageIds => Set.unmodifiable(_completedStageIds);
@@ -96,4 +101,3 @@ class StageProgressService extends ChangeNotifier {
     } catch (_) {}
   }
 }
-

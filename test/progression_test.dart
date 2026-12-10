@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +7,8 @@ import 'package:huit_deadline/game/huit_game.dart';
 import 'package:huit_deadline/models/player_class.dart';
 import 'package:huit_deadline/models/progression.dart';
 import 'package:huit_deadline/services/progression_service.dart';
+import 'package:huit_deadline/services/control_settings_service.dart';
+import 'package:huit_deadline/services/adventure_service.dart';
 import 'package:huit_deadline/ui/widgets/workshop_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -16,7 +17,13 @@ import 'performance_regression_test.dart' show waitForGame;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final hero = PlayerClassInfo.getByType(PlayerClassType.it);
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    ControlSettingsService.useForTesting(ControlSettingsService());
+    await ControlSettingsService.instance.init();
+    AdventureService.useForTesting(AdventureService());
+    await AdventureService.instance.init();
+  });
 
   test(
     'Cumulative checkpoints and concurrent callbacks credit each coin once',
@@ -94,39 +101,82 @@ void main() {
     },
   );
 
-  test('Draft survives closing/reload; at most two distinct buffs, charged on choice', () async {
-    final shop = ProgressionService(random: Random(4));
-    await shop.bankRun('earned', 100);
-    expect(await shop.revealBuffs(), isTrue);
-    final draft = shop.draft;
-    expect(draft.toSet().length, 3);
-    expect(shop.coins, 100);
-    final restored = ProgressionService(random: Random(99));
-    await restored.init();
-    await restored.revealBuffs();
-    expect(restored.draft, draft);
-    final first = draft.first;
-    expect(await restored.chooseBuff(first), isTrue);
-    expect(restored.coins, 75);
-    expect(await restored.chooseBuff(first), isFalse);
-    await restored.revealBuffs();
-    expect(restored.draft.contains(first), isFalse);
-    final second = restored.draft.first;
-    expect(await restored.chooseBuff(second), isTrue);
-    expect(restored.coins, 25);
-    expect(await restored.revealBuffs(), isFalse);
-    final practice = await restored.beginMatch(practice: true);
-    expect(practice.buffs, isEmpty);
-    expect(restored.preparedBuffs.length, 2);
-    final run = await restored.beginMatch();
-    expect(run.buffs.toSet(), {first, second});
-    expect(restored.preparedBuffs, isEmpty);
-    expect((await restored.beginMatch()).buffs, isEmpty);
-    final afterRestart = ProgressionService();
-    await afterRestart.init();
-    expect(afterRestart.preparedBuffs, isEmpty);
-    expect(afterRestart.coins, 25);
-  });
+  test(
+    'Unused shop cards refund once without touching gear or banked runs',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        ProgressionService.storageKey: jsonEncode({
+          'inventoryVersion': 2,
+          'coins': 100,
+          'trainingPoints': 4,
+          'levels': {'pen': 2},
+          'equipmentOwners': {'pen': 'food'},
+          'trainingPerks': ['scholarship'],
+          'perkOwners': {'scholarship': 'eco'},
+          'runs': {'earned': 30},
+          'buffStock': {'focus': 2, 'splitShot': 1},
+          'buffLoadouts': {
+            'it': ['focus'],
+            'food': ['splitShot'],
+          },
+          'draft': ['vitality', 'reflex', 'agility'],
+          'draftPrice': 50,
+        }),
+      });
+      final shop = ProgressionService();
+      await shop.init();
+      expect(shop.coins, 250);
+      expect(shop.trainingPoints, 4);
+      expect(shop.level(Equipment.pen), 2);
+      expect(shop.equipmentOwner(Equipment.pen), PlayerClassType.food);
+      expect(shop.perkOwner(TrainingPerk.scholarship), PlayerClassType.eco);
+      for (final hero in PlayerClassType.values) {
+        expect((await shop.beginMatch(hero: hero)).buffs, isEmpty);
+      }
+      final reloaded = ProgressionService();
+      await reloaded.init();
+      await reloaded.bankRun('earned', 30);
+      expect(reloaded.coins, 250);
+      final prefs = await SharedPreferences.getInstance();
+      final record = jsonDecode(
+        prefs.getString(ProgressionService.storageKey)!,
+      );
+      expect(record['inventoryVersion'], 3);
+      for (final key in [
+        'buffs',
+        'buffStock',
+        'buffLoadouts',
+        'draft',
+        'draftPrice',
+      ]) {
+        expect(record.containsKey(key), isFalse);
+      }
+    },
+  );
+
+  test(
+    'Failed card refund remains retryable and cannot credit twice',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        ProgressionService.storageKey: jsonEncode({
+          'inventoryVersion': 2,
+          'coins': 10,
+          'buffStock': {'focus': 2},
+        }),
+      });
+      final failed = ProgressionService(saveRecord: (_) async => false);
+      await failed.init();
+      expect(failed.coins, 10);
+      expect(failed.lastError, isNotNull);
+      expect((await failed.beginMatch()).buffs, isEmpty);
+      final retry = ProgressionService();
+      await retry.init();
+      expect(retry.coins, 110);
+      final reload = ProgressionService();
+      await reload.init();
+      expect(reload.coins, 110);
+    },
+  );
 
   test(
     'Insufficient funds and corrupt saves do not mint currency or items',
@@ -137,9 +187,7 @@ void main() {
       final shop = ProgressionService();
       await shop.init();
       expect(shop.coins, 0);
-      expect(await shop.revealBuffs(), isFalse);
       expect(await shop.toggleEquipment(Equipment.armor), isFalse);
-      expect(await shop.chooseBuff(RunUpgrade.vitality), isFalse);
     },
   );
 
@@ -165,46 +213,60 @@ void main() {
     const Size(640, 360),
     const Size(360, 640),
   ]) {
-    testWidgets('Shop purchase, equip and buff UI works at $size', (
-      tester,
-    ) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final shop = ProgressionService();
-      await shop.bankRun('earned', 1000);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: WorkshopDialog(hero: hero, service: shop),
+    testWidgets(
+      'Shop and inventory keep gear and training items without card sales at $size',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final shop = ProgressionService();
+        await shop.bankRun('earned', 1000);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: WorkshopDialog(hero: hero, service: shop),
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('purchase_pen')));
-      await tester.tap(find.byKey(const Key('purchase_pen')));
-      await tester.pumpAndSettle();
-      expect(shop.level(Equipment.pen), 1);
-      await tester.ensureVisible(find.byKey(const Key('equip_pen')));
-      await tester.tap(find.byKey(const Key('equip_pen')));
-      await tester.pumpAndSettle();
-      expect(shop.equipped(Equipment.pen), isTrue);
-      await tester.ensureVisible(find.byKey(const Key('workshop_tab_1')));
-      await tester.tap(find.byKey(const Key('workshop_tab_1')));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('reveal_buffs')));
-      await tester.tap(find.byKey(const Key('reveal_buffs')));
-      await tester.pumpAndSettle();
-      final choice = find.byKey(Key('buy_buff_${shop.draft.first.name}'));
-      await tester.ensureVisible(choice);
-      await tester.tap(choice);
-      await tester.pumpAndSettle();
-      expect(shop.preparedBuffs.length, 1);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-      shop.dispose();
-    });
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byKey(const Key('purchase_pen')));
+        await tester.tap(find.byKey(const Key('purchase_pen')));
+        await tester.pumpAndSettle();
+        expect(shop.level(Equipment.pen), 1);
+        expect(find.byKey(const Key('equip_pen')), findsNothing);
+        await tester.ensureVisible(find.byKey(const Key('workshop_tab_1')));
+        await tester.tap(find.byKey(const Key('workshop_tab_1')));
+        await tester.pumpAndSettle();
+        expect(find.text('Thẻ hỗ trợ'), findsNothing);
+        expect(find.byKey(const Key('reveal_buffs')), findsNothing);
+        expect(find.text(TrainingPerk.scholarship.title), findsOneWidget);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: WorkshopDialog(
+                key: const ValueKey('inventory'),
+                hero: hero,
+                service: shop,
+                inventory: true,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byKey(const Key('equip_pen')));
+        await tester.tap(find.byKey(const Key('equip_pen')));
+        await tester.pumpAndSettle();
+        expect(shop.equipped(Equipment.pen), isTrue);
+        await tester.tap(find.byKey(const Key('workshop_tab_1')));
+        await tester.pumpAndSettle();
+        expect(find.text('Thẻ hỗ trợ'), findsNothing);
+        expect(find.text(TrainingPerk.scholarship.title), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        shop.dispose();
+      },
+    );
   }
 
   testWidgets(
@@ -223,18 +285,18 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: GameWidget(game: game)));
       await waitForGame(tester, game);
       game.pauseEngine();
-      expect(game.player!.maxHp, 150);
-      expect(game.player!.dashCooldownTotal, 7);
+      expect(game.player!.maxHp, 130);
+      expect(game.player!.dashCooldownTotal, 8);
       expect(game.player!.damageMultiplier, closeTo(1.416, .0001));
-      expect(shop.preparedBuffs, isEmpty);
+      expect(game.loadout.buffs, isEmpty);
       expect(game.player!.applyRunUpgrade(RunUpgrade.reflex), isTrue);
-      expect(game.player!.dashCooldownTotal, 6);
+      expect(game.player!.dashCooldownTotal, 7);
       game.addCoinsAndScore(coins: 30, scoreBonus: 50);
       game.triggerGameOver();
       await game.banking;
       game.triggerGameOver();
       await game.bankCoins();
-      expect(shop.coins, 30);
+      expect(shop.coins, 130);
       game.addCoinsAndScore(coins: 100, scoreBonus: 50);
       expect(game.coinCount, 30);
       game.resetGame();
@@ -245,35 +307,7 @@ void main() {
       expect(game.player!.runUpgrade, isNull);
       game.addCoinsAndScore(coins: 10, scoreBonus: 50);
       await game.bankCoins();
-      expect(shop.coins, 40);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
-
-  testWidgets(
-    'Quick boss cannot farm permanent currency or consume paid buffs',
-    (tester) async {
-      SharedPreferences.setMockInitialValues({
-        ProgressionService.storageKey: jsonEncode({
-          'coins': 60,
-          'buffs': ['focus'],
-        }),
-      });
-      final shop = ProgressionService();
-      final game = HuitDeadlineGame(
-        selectedClass: hero,
-        progression: shop,
-        quickBossTest: true,
-      );
-      await tester.pumpWidget(MaterialApp(home: GameWidget(game: game)));
-      await waitForGame(tester, game);
-      game.pauseEngine();
-      expect(game.loadout.buffs, isEmpty);
-      game.addCoinsAndScore(coins: 150, scoreBonus: 1500);
-      game.triggerVictory();
-      await game.banking;
-      expect(shop.coins, 60);
-      expect(shop.preparedBuffs, [RunUpgrade.focus]);
+      expect(shop.coins, 140);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

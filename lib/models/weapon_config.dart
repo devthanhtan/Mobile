@@ -4,10 +4,12 @@ import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
 
 import '../components/player_component.dart';
+import 'run_features.dart';
 import '../constants.dart';
 import '../game/huit_game.dart';
 import '../services/audio_settings_service.dart';
 import 'weapon_info.dart';
+import 'player_class.dart';
 
 /// Phân loại 5 vũ khí đặc trưng của sinh viên HUIT
 enum WeaponKind {
@@ -113,7 +115,7 @@ class WeaponConfig extends WeaponInfo {
     bulletColor: GameConstants.pixelCyan,
     secondaryColor: GameConstants.pixelWhite,
     hitParticleCount: 6,
-    sfxHook: '', // Để trống hook cho SFX laser riêng
+    sfxHook: GameConstants.sfxLaserAudio,
     strategy: LaptopLaserWeaponStrategy(),
   );
 
@@ -134,7 +136,7 @@ class WeaponConfig extends WeaponInfo {
     secondaryColor: GameConstants.pixelSlate,
     bulletVisualStyle: BulletVisualStyle.usbShuriken,
     hitParticleCount: 4,
-    sfxHook: GameConstants.sfxShootAudio,
+    sfxHook: GameConstants.sfxUsbAudio,
     strategy: UsbShurikenWeaponStrategy(),
   );
 
@@ -151,13 +153,13 @@ class WeaponConfig extends WeaponInfo {
     bounce: 0,
     knockback: 8.0,
     brainpowerCost: 1.5,
-    healOnHit: 3.0,
+    healOnHit: GameConstants.maxLifestealPerHit,
     bulletColor: GameConstants.pixelTan,
     secondaryColor: GameConstants.pixelEmerald,
     bulletVisualStyle: BulletVisualStyle.bobaPearl,
     hitParticleCount: 5,
     hitBubbleEffect: true,
-    sfxHook: '', // Để trống hook cho SFX bong bóng trà sữa
+    sfxHook: GameConstants.sfxBobaAudio,
     strategy: BobaWeaponStrategy(),
   );
 
@@ -178,7 +180,7 @@ class WeaponConfig extends WeaponInfo {
     bulletColor: GameConstants.pixelGold,
     secondaryColor: GameConstants.pixelWhite,
     hitParticleCount: 5,
-    sfxHook: '', // Để trống hook cho SFX vung sách cận chiến
+    sfxHook: GameConstants.sfxMeleeAudio,
     strategy: TextbookMeleeWeaponStrategy(),
   );
 
@@ -223,13 +225,66 @@ abstract class WeaponStrategy {
     required Vector2 aimDir,
   });
 
-  static void playWeaponSfx(WeaponConfig config) {
-    if (config.sfxHook.isEmpty) {
-      AudioSettingsService.instance.playShoot();
-      return;
+  /// Cùng một đường phát đạn cho ba vũ khí; tia phụ dùng pool và không phát thêm SFX/VFX.
+  static void fireProjectiles({
+    required PlayerComponent player,
+    required HuitDeadlineGame game,
+    required WeaponConfig config,
+    required Vector2 aimDir,
+    required double bulletRadius,
+    double rangeScale = 1,
+  }) {
+    final muzzle = player.weaponMuzzlePosition;
+    final x = muzzle.x, y = muzzle.y;
+    final split = player.hasUpgrade(RunUpgrade.splitShot);
+    final evolved = player.evolved(config.kind);
+    final evolution = WeaponEvolution.forWeapon(config.kind);
+    final bounce =
+        config.bounce + (player.hasUpgrade(RunUpgrade.ricochet) ? 1 : 0);
+    for (var i = 0; i < (split ? 3 : 1); i++) {
+      final sign = i == 1 ? -1.0 : 1.0;
+      final dx = i == 0
+          ? aimDir.x
+          : aimDir.x * 0.983843693 - aimDir.y * 0.179029573 * sign;
+      final dy = i == 0
+          ? aimDir.y
+          : aimDir.y * 0.983843693 + aimDir.x * 0.179029573 * sign;
+      final multiplier = i == 0 ? 1.0 : 0.25;
+      game.spawnBullet(
+        x: x,
+        y: y,
+        dirX: dx,
+        dirY: dy,
+        collisionStartX: player.position.x,
+        collisionStartY: player.position.y,
+        damage: config.damage * player.damageMultiplier * multiplier,
+        speed: config.speed,
+        color: evolved ? evolution.color : config.bulletColor,
+        secondaryColor: config.secondaryColor,
+        maxDistance: GameConstants.bulletMaxDistance * rangeScale,
+        isEnemyBullet: false,
+        bulletRadius: bulletRadius,
+        visualStyle: config.bulletVisualStyle,
+        remainingBounces:
+            bounce +
+            (evolved && config.kind == WeaponKind.usb && i == 0 ? 1 : 0),
+        remainingPierces: evolved && config.kind == WeaponKind.pen && i == 0
+            ? 1
+            : 0,
+        slowOnHit: evolved && config.kind == WeaponKind.boba,
+        seekOnBounce: evolved && config.kind == WeaponKind.usb && i == 0,
+        healOnHit: i == 0
+            ? config.healOnHit *
+                  (evolved && config.kind == WeaponKind.boba ? .75 : 1)
+            : 0,
+        bubbleOnHit: config.hitBubbleEffect,
+        knockback: config.knockback * (i == 0 ? 1 : 0.65),
+      );
     }
-    AudioSettingsService.instance.playShoot();
   }
+
+  static void playWeaponSfx(WeaponConfig config) =>
+      AudioSettingsService.instance.playWeaponSfx(config.sfxHook);
 }
 
 /// 1. Strategy Bút Bi: Bắn nhanh đạn mực 3 frame + vệt xanh ngắn + muzzle flash nhỏ từ pool
@@ -244,10 +299,9 @@ class PenWeaponStrategy extends WeaponStrategy {
     required Vector2 aimDir,
   }) {
     WeaponStrategy.playWeaponSfx(config);
-    final px = player.position.x;
-    final py = player.position.y;
-    final tipX = px + aimDir.x * 18.0;
-    final tipY = py + aimDir.y * 18.0;
+    final muzzle = player.weaponMuzzlePosition;
+    final tipX = muzzle.x;
+    final tipY = muzzle.y;
 
     // Muzzle flash nhỏ ở đầu ngòi bút (lấy từ pool trong CombatVfxLayerComponent)
     game.spawnMuzzleFlash(
@@ -257,20 +311,13 @@ class PenWeaponStrategy extends WeaponStrategy {
       radius: 7.0,
     );
 
-    game.spawnBullet(
-      x: px + aimDir.x * 4.0,
-      y: py + aimDir.y * 4.0,
-      dirX: aimDir.x,
-      dirY: aimDir.y,
-      damage: config.damage * player.damageMultiplier,
-      speed: config.speed,
-      color: config.bulletColor,
-      maxDistance: GameConstants.bulletMaxDistance,
-      isEnemyBullet: false,
+    WeaponStrategy.fireProjectiles(
+      player: player,
+      game: game,
+      config: config,
+      aimDir: aimDir,
       bulletRadius: 7.5,
-      visualStyle: BulletVisualStyle.penInk,
-      knockback: config.knockback,
-      secondaryColor: config.secondaryColor,
+      rangeScale: 1.0,
     );
   }
 }
@@ -298,12 +345,15 @@ class LaptopLaserWeaponStrategy extends WeaponStrategy {
     }
 
     player.weaponChargeTimer += dt;
-    final tipX = player.position.x + aimDir.x * 20.0;
-    final tipY = player.position.y + aimDir.y * 20.0;
+    final muzzle = player.weaponMuzzlePosition;
+    final tipX = muzzle.x;
+    final tipY = muzzle.y;
 
-    // Hiệu ứng tụ năng lượng ở đầu Laptop trong 0.4s nạp
-    if (player.weaponChargeTimer < config.chargeDuration) {
-      final progress = (player.weaponChargeTimer / config.chargeDuration).clamp(
+    final chargeDuration =
+        config.chargeDuration * (player.evolved(WeaponKind.laptop) ? .7 : 1);
+    // Tụ năng lượng dùng VFX đã có
+    if (player.weaponChargeTimer < chargeDuration) {
+      final progress = (player.weaponChargeTimer / chargeDuration).clamp(
         0.0,
         1.0,
       );
@@ -329,18 +379,26 @@ class LaptopLaserWeaponStrategy extends WeaponStrategy {
     required Vector2 aimDir,
   }) {
     WeaponStrategy.playWeaponSfx(config);
-    const laserLength = 640.0;
+    final laserLength = game.arena.clipRay(
+      player.position.x,
+      player.position.y,
+      aimDir.x,
+      aimDir.y,
+      640,
+    );
     const beamHalfWidth = 14.0;
-    final startX = player.position.x + aimDir.x * 16.0;
-    final startY = player.position.y + aimDir.y * 16.0;
+    final muzzle = player.weaponMuzzlePosition;
+    // Laser kiểm tra sát thương từ thân để không bỏ lọt quái đang áp sát.
+    final startX = player.position.x;
+    final startY = player.position.y;
     final endX = startX + aimDir.x * laserLength;
     final endY = startY + aimDir.y * laserLength;
     final finalDamage = config.damage * player.damageMultiplier;
 
     // Hiệu ứng tia laser kéo dài + glow từ pool & giật nhẹ camera
     game.spawnLaserBeam(
-      startX: startX,
-      startY: startY,
+      startX: muzzle.x,
+      startY: muzzle.y,
       endX: endX,
       endY: endY,
       coreColor: config.secondaryColor,
@@ -380,6 +438,14 @@ class LaptopLaserWeaponStrategy extends WeaponStrategy {
 
     final boss = game.boss;
     if (boss != null && boss.isMounted && !boss.isDead) {
+      boss.hitConduitsAlongSegment(
+        startX,
+        startY,
+        endX,
+        endY,
+        finalDamage,
+        beamHalfWidth,
+      );
       final bossR =
           (boss.size.x * GameConstants.bossHitboxRatio) * 0.5 + beamHalfWidth;
       if (_segmentHitsCircle(
@@ -437,31 +503,24 @@ class UsbShurikenWeaponStrategy extends WeaponStrategy {
     required Vector2 aimDir,
   }) {
     WeaponStrategy.playWeaponSfx(config);
-    final px = player.position.x;
-    final py = player.position.y;
 
+    final muzzle = player.weaponMuzzlePosition;
+    final tipX = muzzle.x;
+    final tipY = muzzle.y;
     game.spawnMuzzleFlash(
-      x: px + aimDir.x * 16.0,
-      y: py + aimDir.y * 16.0,
+      x: tipX,
+      y: tipY,
       color: config.bulletColor,
       radius: 6.5,
     );
 
-    game.spawnBullet(
-      x: px + aimDir.x * 4.0,
-      y: py + aimDir.y * 4.0,
-      dirX: aimDir.x,
-      dirY: aimDir.y,
-      damage: config.damage * player.damageMultiplier,
-      speed: config.speed,
-      color: config.bulletColor,
-      maxDistance: GameConstants.bulletMaxDistance * 1.45,
-      isEnemyBullet: false,
+    WeaponStrategy.fireProjectiles(
+      player: player,
+      game: game,
+      config: config,
+      aimDir: aimDir,
       bulletRadius: 9.0,
-      visualStyle: BulletVisualStyle.usbShuriken,
-      remainingBounces: config.bounce,
-      knockback: config.knockback,
-      secondaryColor: config.secondaryColor,
+      rangeScale: 1.45,
     );
   }
 }
@@ -478,32 +537,24 @@ class BobaWeaponStrategy extends WeaponStrategy {
     required Vector2 aimDir,
   }) {
     WeaponStrategy.playWeaponSfx(config);
-    final px = player.position.x;
-    final py = player.position.y;
 
+    final muzzle = player.weaponMuzzlePosition;
+    final tipX = muzzle.x;
+    final tipY = muzzle.y;
     game.spawnMuzzleFlash(
-      x: px + aimDir.x * 16.0,
-      y: py + aimDir.y * 16.0,
+      x: tipX,
+      y: tipY,
       color: config.secondaryColor,
       radius: 7.5,
     );
 
-    game.spawnBullet(
-      x: px + aimDir.x * 4.0,
-      y: py + aimDir.y * 4.0,
-      dirX: aimDir.x,
-      dirY: aimDir.y,
-      damage: config.damage * player.damageMultiplier,
-      speed: config.speed,
-      color: config.bulletColor,
-      maxDistance: GameConstants.bulletMaxDistance,
-      isEnemyBullet: false,
+    WeaponStrategy.fireProjectiles(
+      player: player,
+      game: game,
+      config: config,
+      aimDir: aimDir,
       bulletRadius: 8.5,
-      visualStyle: BulletVisualStyle.bobaPearl,
-      healOnHit: config.healOnHit,
-      bubbleOnHit: config.hitBubbleEffect,
-      knockback: config.knockback,
-      secondaryColor: config.secondaryColor,
+      rangeScale: 1.0,
     );
   }
 }
@@ -523,16 +574,21 @@ class TextbookMeleeWeaponStrategy extends WeaponStrategy {
     final px = player.position.x;
     final py = player.position.y;
     final centerAngle = math.atan2(aimDir.y, aimDir.x);
-    final finalDamage = config.damage * player.damageMultiplier;
-    final radius = config.meleeRadius;
-    final minCos = math.cos(config.meleeArcRadians * 0.5);
+    final finalDamage =
+        config.damage *
+        player.damageMultiplier *
+        (player.evolved(WeaponKind.textbook) ? .9 : 1);
+    final evolved = player.evolved(WeaponKind.textbook);
+    final radius = config.meleeRadius * (evolved ? 1.15 : 1);
+    final arc = config.meleeArcRadians * (evolved ? 1.4 : 1);
+    final minCos = math.cos(arc * 0.5);
 
     // Kích hoạt hoạt ảnh vung 4 frame + vệt quét cung tròn từ pool trong CombatVfxLayerComponent
     game.spawnMeleeSlashArc(
       x: px,
       y: py,
       centerAngle: centerAngle,
-      sweepRadians: config.meleeArcRadians,
+      sweepRadians: arc,
       radius: radius,
       primaryColor: config.bulletColor,
       secondaryColor: config.secondaryColor,
@@ -559,7 +615,8 @@ class TextbookMeleeWeaponStrategy extends WeaponStrategy {
         final dot = (dx * invDist) * aimDir.x + (dy * invDist) * aimDir.y;
         inCone = dot >= minCos;
       }
-      if (inCone) {
+      if (inCone &&
+          !game.arena.blocksShot(px, py, enemy.position.x, enemy.position.y)) {
         enemy.takeDamage(
           finalDamage,
           aimDir,
@@ -570,6 +627,15 @@ class TextbookMeleeWeaponStrategy extends WeaponStrategy {
 
     final boss = game.boss;
     if (boss != null && boss.isMounted && !boss.isDead) {
+      boss.hitConduitsInArc(
+        px,
+        py,
+        aimDir.x,
+        aimDir.y,
+        radius,
+        minCos,
+        finalDamage,
+      );
       final dx = boss.position.x - px;
       final dy = boss.position.y - py;
       final distSq = dx * dx + dy * dy;

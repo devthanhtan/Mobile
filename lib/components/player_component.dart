@@ -6,9 +6,11 @@ import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
 
 import '../constants.dart';
+import 'honor_aura.dart';
 import '../game/huit_game.dart';
 import '../models/player_class.dart';
 import '../models/progression.dart';
+import '../models/run_features.dart';
 import '../models/weapon_config.dart';
 import '../services/audio_settings_service.dart';
 import '../utils/pixel_sprite_cache.dart';
@@ -63,7 +65,26 @@ class _DashAfterimageComponent extends PositionComponent {
 
 enum _PlayerAnimState { idle, walk, dash, hit, death }
 
-/// Nhân vật người chơi sử dụng SpriteAnimationComponent đã cache (17 frame: idle 4f, walk 6f, dash 2f, hit 1f, death 4f)
+/// Bàn tay pixel dùng Paint cố định; cùng transform với vũ khí, không sinh Effect.
+class _WeaponHandComponent extends PositionComponent {
+  bool visible = true;
+  static final Paint _outline = Paint()..color = GameConstants.pixelInk;
+  static final Paint _sleeve = Paint()..color = const Color(0xFF354564);
+  static final Paint _skin = Paint()..color = const Color(0xFFE7B28D);
+
+  _WeaponHandComponent() : super(size: Vector2(6, 5), anchor: Anchor.center);
+
+  @override
+  void render(Canvas canvas) {
+    if (!visible) return;
+    canvas.drawRect(const Rect.fromLTWH(0, 0, 6, 5), _outline);
+    canvas.drawRect(const Rect.fromLTWH(1, 1, 2, 3), _sleeve);
+    canvas.drawRect(const Rect.fromLTWH(3, 1, 2, 3), _skin);
+  }
+}
+
+/// Nhân vật dùng sprite sheet 10 frame đã cache; chân, thân và tay/vũ khí có
+/// nhịp riêng để vừa di chuyển vừa ngắm bắn theo phong cách top-down.
 /// và hệ thống 5 vũ khí Strategy riêng (Bút bi, Laptop laser 0.4s, USB nảy tường, Trà sữa hồi máu, Giáo trình cận chiến).
 class PlayerComponent extends PositionComponent
     with CollisionCallbacks, HasGameReference<HuitDeadlineGame> {
@@ -74,10 +95,13 @@ class PlayerComponent extends PositionComponent
   ActorAnimationBundle? _anims;
   _PlayerAnimState _currentAnimState = _PlayerAnimState.idle;
   SpriteComponent? _heldWeapon;
+  _WeaponHandComponent? _gripHand;
+  _WeaponHandComponent? _supportHand;
   Sprite? _playerRawSprite;
   final List<Sprite> _weaponSprites = [];
 
   final Vector2 _moveDirection = Vector2.zero();
+  final Vector2 _surfaceVelocity = Vector2.zero();
   final Vector2 _facingDirection = Vector2(1, 0);
   final Vector2 _aimDirection = Vector2.zero();
   bool _hasManualAim = false;
@@ -85,14 +109,28 @@ class PlayerComponent extends PositionComponent
 
   // Vector tạm tái sử dụng cho auto-aim & di chuyển (0 allocation mỗi frame)
   final Vector2 _activeDir = Vector2(1, 0);
+  final Vector2 _weaponMuzzle = Vector2.zero();
+  final Vector2 _actionAimDirection = Vector2(1, 0);
   final Vector2 _dashDirection = Vector2(1, 0);
 
   // Bộ đệm mục tiêu auto-aim làm mới mỗi 0.15s
   double _autoAimTimer = 0.0;
+  double _lifestealCooldown = 0;
   EnemyComponent? _cachedEnemyTarget;
   BossComponent? _cachedBossTarget;
 
   double _fireTimer = 0;
+  double _weaponActionTime = 0;
+  double _weaponActionDuration = 0.14;
+  double _weaponKick = 5;
+  double _muzzleFractionY = 0.5;
+  double _walkPhase = 0;
+  double _moveBlend = 0;
+  double _equipTime = 0;
+  double _faceSign = 1;
+  double _actionFaceSign = 1;
+  bool _twoHanded = false;
+  bool _weaponBehindBody = false;
   double weaponChargeTimer = 0.0; // Dùng cho Laptop giữ nạp 0.4s
   double currentHp;
   double maxHp;
@@ -100,20 +138,68 @@ class PlayerComponent extends PositionComponent
   double maxBrainpower;
   double _lastPublishedBrainpower = -1.0;
   int shieldCount = 0;
+  final _honorAura = HonorAuraArt();
+  final List<RunUpgrade> _preparedBuffs;
   static const int maxShieldCount = 2;
   RunUpgrade? _runUpgrade;
   RunUpgrade? get runUpgrade => _runUpgrade;
+  final Set<RunUpgrade> _upgrades = {};
+  bool hasUpgrade(RunUpgrade upgrade) =>
+      _upgrades.contains(upgrade) || _preparedBuffs.contains(upgrade);
+  int get upgradeCount => _upgrades.length;
+  bool get hasInkStorm =>
+      hasUpgrade(RunUpgrade.splitShot) && hasUpgrade(RunUpgrade.ricochet);
+  bool get hasStudyCircle =>
+      hasUpgrade(RunUpgrade.orbit) && hasUpgrade(RunUpgrade.brainpower);
+  bool get hasRapidNotes =>
+      hasUpgrade(RunUpgrade.splitShot) && hasUpgrade(RunUpgrade.focus);
+  String comboPreview(RunUpgrade upgrade) {
+    if ((upgrade == RunUpgrade.brainpower && hasUpgrade(RunUpgrade.orbit)) ||
+        (upgrade == RunUpgrade.orbit && hasUpgrade(RunUpgrade.brainpower))) {
+      return 'Vòng ôn tập: 2 sách, hồi 1 CX mỗi nhịp';
+    }
+    if ((upgrade == RunUpgrade.splitShot && hasUpgrade(RunUpgrade.focus)) ||
+        (upgrade == RunUpgrade.focus && hasUpgrade(RunUpgrade.splitShot))) {
+      return 'Ghi chép thần tốc: bắn đạn nhanh hơn 10%';
+    }
+    if ((upgrade == RunUpgrade.splitShot && hasUpgrade(RunUpgrade.ricochet)) ||
+        (upgrade == RunUpgrade.ricochet && hasUpgrade(RunUpgrade.splitShot))) {
+      return 'Mưa mực: tia phụ cũng nảy';
+    }
+    return '';
+  }
+
+  String get comboSummary => [
+    if (hasInkStorm) 'Mưa mực',
+    if (hasStudyCircle) 'Vòng ôn tập',
+    if (hasRapidNotes) 'Ghi chép thần tốc',
+  ].join(' • ');
+  double classSkillCooldownRemaining = 0;
+  double _skillGuardTimer = 0;
+  double _lastSkillCooldown = -1;
   double get damageMultiplier =>
       initialStats.damageMultiplier *
-      (_runUpgrade == RunUpgrade.focus ? 1.15 : 1.0);
+      game.session.outgoingDamage *
+      (_upgrades.contains(RunUpgrade.focus) ? 1.15 : 1.0);
   double get moveSpeed =>
-      initialStats.moveSpeed * (_runUpgrade == RunUpgrade.agility ? 1.08 : 1.0);
+      initialStats.moveSpeed *
+      (_upgrades.contains(RunUpgrade.agility) ? 1.08 : 1.0) *
+      game.session.movementScale;
   double get dashCooldownTotal =>
-      initialStats.dashCooldown - (_runUpgrade == RunUpgrade.reflex ? 1 : 0);
+      initialStats.dashCooldown -
+      (_upgrades.contains(RunUpgrade.reflex) ? 1 : 0);
 
   bool applyRunUpgrade(RunUpgrade upgrade) {
-    if (_runUpgrade != null || game.isGameOver || game.isVictory) return false;
+    if (_upgrades.length >= HuitDeadlineGame.maxRunUpgrades ||
+        hasUpgrade(upgrade) ||
+        game.isGameOver ||
+        game.isVictory) {
+      return false;
+    }
+    _upgrades.add(upgrade);
     _runUpgrade = upgrade;
+    game.runUpgradesNotifier.value = List.unmodifiable(_upgrades);
+    game.selectedUpgradeNotifier.value = upgrade;
     if (upgrade == RunUpgrade.vitality) {
       maxHp += 20;
       currentHp = math.min(maxHp, currentHp + 20);
@@ -130,11 +216,17 @@ class PlayerComponent extends PositionComponent
     }
     game.dashCooldownTotalNotifier.value = dashCooldownTotal;
     _syncHud();
+    game.session.onUpgradeChanged();
     return true;
   }
 
+  bool evolved(WeaponKind kind) => game.session.evolved(kind);
+
   int activeWeaponIndex = 0;
-  WeaponConfig get activeWeapon => classInfo.weaponConfigs[activeWeaponIndex];
+  // Truy cập trực tiếp: không tạo List mới trong mỗi frame.
+  WeaponConfig get activeWeapon => activeWeaponIndex == 0
+      ? classInfo.primaryWeapon
+      : classInfo.secondaryWeapon;
 
   // Dash state (8s cooldown)
   double dashCooldownRemaining = 0;
@@ -155,6 +247,10 @@ class PlayerComponent extends PositionComponent
     ..style = PaintingStyle.stroke
     ..strokeWidth = 2.0
     ..color = GameConstants.hudGoldColor.withValues(alpha: 0.78);
+  static final Paint _honorPaint = Paint()
+    ..color = const Color(0x99FFD54F)
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2;
   static final Paint _shieldFillPaint = Paint()
     ..color = GameConstants.pixelCyan.withValues(alpha: 0.15);
   static final Paint _shieldStrokePaint = Paint()
@@ -172,6 +268,7 @@ class PlayerComponent extends PositionComponent
   }) : initialStats = loadout.statsFor(classInfo),
        maxHp = loadout.statsFor(classInfo).maxHp,
        currentHp = loadout.statsFor(classInfo).maxHp,
+       _preparedBuffs = List.unmodifiable(loadout.buffs),
        maxBrainpower = loadout.statsFor(classInfo).maxBrainpower,
        currentBrainpower = loadout.statsFor(classInfo).maxBrainpower,
        super(
@@ -185,6 +282,70 @@ class PlayerComponent extends PositionComponent
 
   bool get isDashing => _dashTimer > 0;
   bool get isInvincible => _invincibleTimer > 0 || isDashing;
+  bool get hasClassShield => _skillGuardTimer > 0;
+
+  bool triggerClassSkill() {
+    final skill = classInfo.skill;
+    if (!isMounted ||
+        game.paused ||
+        game.isPausedByUi ||
+        game.isChoosingDecision ||
+        game.isGameOver ||
+        game.isVictory ||
+        classSkillCooldownRemaining > 0.001 ||
+        currentBrainpower < skill.cost) {
+      return false;
+    }
+    if (!game.combatFields.activateSkill(skill)) return false;
+    currentBrainpower -= skill.cost;
+    classSkillCooldownRemaining = skill.cooldown;
+    if (skill == ClassSkill.eco) _skillGuardTimer = skill.duration;
+    _syncHud();
+    return true;
+  }
+
+  /// Chỉ đạn chính chưa nảy được hút máu, tối đa 2 HP mỗi 0,5 giây.
+  void healFromProjectile(double amount) {
+    if (amount <= 0 ||
+        _lifestealCooldown > 0.0001 ||
+        currentHp >= maxHp ||
+        game.isGameOver ||
+        game.isVictory) {
+      return;
+    }
+    heal(math.min(amount, GameConstants.maxLifestealPerHit));
+    _lifestealCooldown = GameConstants.lifestealInterval;
+  }
+
+  void restoreBrainpower(double amount) {
+    if (amount <= 0 || game.isGameOver || game.isVictory) return;
+    currentBrainpower = math.min(maxBrainpower, currentBrainpower + amount);
+    _publishBrainpower();
+  }
+
+  bool get _locksAttackPose =>
+      _weaponActionTime > 0 &&
+      (activeWeapon.kind == WeaponKind.textbook ||
+          activeWeapon.kind == WeaponKind.usb);
+
+  /// Điểm đầu nòng trong world, tái sử dụng vector cho các Strategy.
+  Vector2 get weaponMuzzlePosition {
+    final held = _heldWeapon;
+    if (held == null) {
+      _weaponMuzzle.setFrom(position);
+    } else {
+      final cosA = math.cos(held.angle);
+      final sinA = math.sin(held.angle);
+      final tipX = held.size.x * (1 - held.anchor.x);
+      final tipY =
+          held.size.y * (_muzzleFractionY - held.anchor.y) * held.scale.y;
+      _weaponMuzzle.setValues(
+        position.x - size.x * 0.5 + held.position.x + cosA * tipX - sinA * tipY,
+        position.y - size.y * 0.5 + held.position.y + sinA * tipX + cosA * tipY,
+      );
+    }
+    return _weaponMuzzle;
+  }
 
   @override
   FutureOr<void> onLoad() async {
@@ -200,8 +361,8 @@ class PlayerComponent extends PositionComponent
     _bodyAnim = SpriteAnimationComponent(
       animation: _anims!.idle,
       size: size,
-      anchor: Anchor.center,
-      position: Vector2(size.x * 0.5, size.y * 0.5),
+      anchor: const Anchor(0.5, 0.9),
+      position: Vector2(size.x * 0.5, size.y * 0.9),
       paint: Paint()..filterQuality = FilterQuality.none,
     );
     add(_bodyAnim!);
@@ -222,12 +383,17 @@ class PlayerComponent extends PositionComponent
     _heldWeapon = SpriteComponent(
       sprite: _weaponSprites.isNotEmpty ? _weaponSprites.first : null,
       size: Vector2.all(GameConstants.weaponSize),
-      anchor: Anchor.center,
-      position: Vector2(size.x * 0.85, size.y * 0.56),
+      anchor: const Anchor(0.25, 0.6),
+      position: Vector2(size.x * 0.5 + 14, size.y * 0.5 + 7),
       paint: Paint()..filterQuality = FilterQuality.none,
-      priority: 11,
+      priority: 1,
     );
     add(_heldWeapon!);
+    _gripHand = _WeaponHandComponent();
+    _supportHand = _WeaponHandComponent();
+    _heldWeapon!.addAll([_gripHand!, _supportHand!]);
+    _configureHeldWeapon();
+    _updateWeaponPose(0);
 
     add(
       CircleHitbox(
@@ -242,11 +408,73 @@ class PlayerComponent extends PositionComponent
     _syncHud();
   }
 
+  @override
+  void onMount() {
+    super.onMount();
+    game.onPlayerReady();
+  }
+
+  Map<String, dynamic> temporaryState() => {
+    'coffee': _coffeeBuffTimer,
+    'guard': _skillGuardTimer,
+    'invincible': _invincibleTimer,
+    'lifestealCd': _lifestealCooldown,
+    'fireCd': _fireTimer,
+    'charge': weaponChargeTimer,
+    'dashTime': _dashTimer,
+    'dashX': _dashDirection.x,
+    'dashY': _dashDirection.y,
+    'surfaceX': _surfaceVelocity.x,
+    'surfaceY': _surfaceVelocity.y,
+    'faceX': _facingDirection.x,
+    'faceY': _facingDirection.y,
+  };
+
+  void restoreState(RunCheckpoint cp) {
+    currentHp = cp.number('hp', maxHp).clamp(1, maxHp);
+    currentBrainpower = cp
+        .number('mana', maxBrainpower)
+        .clamp(0, maxBrainpower);
+    shieldCount = cp.number('shield').toInt().clamp(0, maxShieldCount);
+    dashCooldownRemaining = cp.number('dashCd').clamp(0, dashCooldownTotal);
+    classSkillCooldownRemaining = cp
+        .number('skillCd')
+        .clamp(0, classInfo.skill.cooldown);
+    position.setValues(cp.number('x', 640), cp.number('y', 640));
+    _clampWithinArena();
+    game.arena.resolve(this, position.x, position.y, 16);
+    activeWeaponIndex = cp.number('weapon').toInt().clamp(0, 1);
+    _heldWeapon?.sprite = _weaponSprites[activeWeaponIndex];
+    game.activeWeaponIndexNotifier.value = activeWeaponIndex;
+    _configureHeldWeapon();
+    _updateWeaponPose(0);
+    final temp = cp.data['temporary'] is Map
+        ? Map<String, dynamic>.from(cp.data['temporary'])
+        : <String, dynamic>{};
+    _coffeeBuffTimer = temp.number('coffee').clamp(0, 6);
+    _skillGuardTimer = temp.number('guard').clamp(0, classInfo.skill.duration);
+    _invincibleTimer = temp.number('invincible').clamp(0, 1);
+    _lifestealCooldown = temp.number('lifestealCd');
+    _fireTimer = temp.number('fireCd');
+    weaponChargeTimer = temp.number('charge');
+    _dashTimer = temp.number('dashTime');
+    _dashDirection.setValues(temp.number('dashX'), temp.number('dashY'));
+    _surfaceVelocity.setValues(
+      temp.number('surfaceX'),
+      temp.number('surfaceY'),
+    );
+    _facingDirection.setValues(temp.number('faceX', 1), temp.number('faceY'));
+    _updateWeaponPose(0);
+    _syncHud();
+    _publishDashCooldown(force: true);
+  }
+
   void _setAnimState(_PlayerAnimState next) {
     if (_currentAnimState == next || _bodyAnim == null || _anims == null) {
       return;
     }
     _currentAnimState = next;
+    _bodyAnim!.playing = next != _PlayerAnimState.walk;
     switch (next) {
       case _PlayerAnimState.idle:
         _bodyAnim!.animation = _anims!.idle;
@@ -340,6 +568,7 @@ class PlayerComponent extends PositionComponent
     }
     activeWeaponIndex = (activeWeaponIndex + 1) % loadout.length;
     weaponChargeTimer = 0.0;
+    _weaponActionTime = 0;
     game.activeWeaponIndexNotifier.value = activeWeaponIndex;
 
     if (_heldWeapon != null) {
@@ -351,6 +580,9 @@ class PlayerComponent extends PositionComponent
       }
     }
     _fireTimer = math.min(_fireTimer, 0.08);
+    _configureHeldWeapon();
+    _equipTime = 0.12;
+    _updateWeaponPose(0);
   }
 
   /// Hồi máu cho người chơi (dùng khi nhặt Mì gói hoặc bắn trúng bằng Trà sữa)
@@ -389,9 +621,10 @@ class PlayerComponent extends PositionComponent
 
   void takeDamage(double amount) {
     if (isInvincible ||
+        hasClassShield ||
         game.isGameOver ||
         game.isVictory ||
-        game.isChoosingUpgrade) {
+        game.isChoosingDecision) {
       return;
     }
 
@@ -404,7 +637,12 @@ class PlayerComponent extends PositionComponent
       return;
     }
 
+    amount *= game.session.incomingDamage;
+    game.session.recordHpLoss(math.min(currentHp, amount));
     currentHp = math.max(0.0, currentHp - amount);
+    if (game.isBossPhase && !game.isAwaitingReturnPortal && amount > 0) {
+      game.session.bossLostHp = true;
+    }
     _invincibleTimer = 0.9;
     _hitAnimTimer = 0.12;
     _setAnimState(
@@ -414,6 +652,9 @@ class PlayerComponent extends PositionComponent
     game.triggerScreenShake(intensity: 5.5, duration: 0.16);
 
     if (currentHp <= 0) {
+      _heldWeapon?.opacity = 0;
+      _gripHand?.visible = false;
+      _supportHand?.visible = false;
       game.triggerGameOver();
     }
   }
@@ -466,6 +707,17 @@ class PlayerComponent extends PositionComponent
       canvas.drawCircle(center, size.x * 0.62, _coffeeAuraPaint);
     }
 
+    if (game.session.service.honorEquipped) {
+      _honorAura.draw(canvas, center, size.x, _blinkTime);
+    }
+    if (evolved(activeWeapon.kind)) {
+      final m = weaponMuzzlePosition;
+      canvas.drawCircle(
+        Offset(center.dx + m.x - position.x, center.dy + m.y - position.y),
+        7,
+        _honorPaint,
+      );
+    }
     if (shieldCount > 0) {
       canvas.drawCircle(center, size.x * 0.68, _shieldFillPaint);
       canvas.drawCircle(center, size.x * 0.68, _shieldStrokePaint);
@@ -479,7 +731,11 @@ class PlayerComponent extends PositionComponent
       return;
     }
 
+    _lifestealCooldown = math.max(0, _lifestealCooldown - dt);
     _blinkTime += dt;
+    classSkillCooldownRemaining = math.max(0, classSkillCooldownRemaining - dt);
+    _skillGuardTimer = math.max(0, _skillGuardTimer - dt);
+    _publishClassSkill();
 
     if (dashCooldownRemaining > 0) {
       dashCooldownRemaining = math.max(0.0, dashCooldownRemaining - dt);
@@ -502,7 +758,8 @@ class PlayerComponent extends PositionComponent
       _coffeeBuffTimer = math.max(0.0, _coffeeBuffTimer - dt);
     }
 
-    // 1. Di chuyển & cập nhật hoạt ảnh: dash (2f) -> walk (6f) -> idle (4f)
+    // 1. Chân chạy theo tốc độ di chuyển, độc lập với hướng ngắm của thân.
+    final oldX = position.x, oldY = position.y;
     final coffeeSpeedBoost = _coffeeBuffTimer > 0 ? 1.25 : 1.0;
     if (_hitAnimTimer <= 0) {
       if (isDashing) {
@@ -533,38 +790,57 @@ class PlayerComponent extends PositionComponent
           ),
         );
       }
-    } else if (_moveDirection.length2 > 0.001) {
-      final moveStep = moveSpeed * coffeeSpeedBoost * dt;
-      position.x += _moveDirection.x * moveStep;
-      position.y += _moveDirection.y * moveStep;
+    } else {
+      final speed = moveSpeed * coffeeSpeedBoost;
+      if (game.arena.slipperyAt(position.x, position.y)) {
+        final blend = 1 - math.exp(-dt * 4.5);
+        _surfaceVelocity.x +=
+            (_moveDirection.x * speed - _surfaceVelocity.x) * blend;
+        _surfaceVelocity.y +=
+            (_moveDirection.y * speed - _surfaceVelocity.y) * blend;
+      } else {
+        _surfaceVelocity.setValues(
+          _moveDirection.x * speed,
+          _moveDirection.y * speed,
+        );
+      }
+      position.x += _surfaceVelocity.x * dt;
+      position.y += _surfaceVelocity.y * dt;
     }
+    game.arena.resolve(this, oldX, oldY, 16);
 
     _clampWithinArena();
 
     // 2. Auto-aim làm mới mỗi 0.15s trên danh sách game.enemies đã cache
     _updateActiveAimDirection(dt);
 
-    // Hướng trái = lật ngang (scale.x = -1.0); khi đang Dash ưu tiên hướng lướt
+    // Giữ hướng khi ngắm gần trục dọc để thân/tay không lật trái phải liên tục.
     final facingX = isDashing && _dashDirection.x.abs() > 0.05
         ? _dashDirection.x
         : _activeDir.x;
-    if (_bodyAnim != null && facingX.abs() > 0.05) {
-      final desiredScaleX = facingX < 0 ? -1.0 : 1.0;
-      if (_bodyAnim!.scale.x != desiredScaleX) {
-        _bodyAnim!.scale.x = desiredScaleX;
-      }
+    if (_locksAttackPose && !isDashing) {
+      _faceSign = _actionFaceSign;
+    } else if (facingX.abs() > 0.15) {
+      _faceSign = facingX < 0 ? -1 : 1;
     }
 
-    if (_heldWeapon != null) {
-      final aimAngle = math.atan2(_activeDir.y, _activeDir.x);
-      _heldWeapon!.position.setValues(
-        size.x * 0.5 + _activeDir.x * 20.0,
-        size.y * 0.5 + _activeDir.y * 20.0,
-      );
-      _heldWeapon!.angle = aimAngle;
-      final desiredWeaponFlipY = _activeDir.x < 0 ? -1.0 : 1.0;
-      if (_heldWeapon!.scale.y != desiredWeaponFlipY) {
-        _heldWeapon!.scale.y = desiredWeaponFlipY;
+    final walking = _moveDirection.length2 > 0.001 && !isDashing;
+    final strideSpeed = walking
+        ? _moveDirection.length * moveSpeed * coffeeSpeedBoost / 185
+        : 0.0;
+    _moveBlend +=
+        ((walking ? 1.0 : 0.0) - _moveBlend) * (1 - math.exp(-dt * 18));
+    if (walking) {
+      _walkPhase =
+          (_walkPhase + dt * strideSpeed * math.pi * 2 / 0.48) % (math.pi * 2);
+      if (_currentAnimState == _PlayerAnimState.walk) {
+        final ticker = _bodyAnim?.animationTicker;
+        if (ticker != null) {
+          ticker.currentIndex =
+              ((_walkPhase / (math.pi * 2)) *
+                      ticker.spriteAnimation.frames.length)
+                  .floor();
+        }
       }
     }
 
@@ -583,8 +859,14 @@ class PlayerComponent extends PositionComponent
       _fireTimer -= dt;
     }
 
+    _updateWeaponPose(dt);
     final weapon = activeWeapon;
-    final hasEnoughBrainpower = currentBrainpower >= weapon.brainpowerCost;
+    final hasEnoughBrainpower =
+        currentBrainpower >=
+        weapon.brainpowerCost *
+            (weapon.kind == WeaponKind.laptop && evolved(WeaponKind.laptop)
+                ? 1.25
+                : 1);
     final fired = weapon.strategy.updateAndTryFire(
       player: this,
       game: game,
@@ -595,20 +877,167 @@ class PlayerComponent extends PositionComponent
       dt: dt,
     );
     if (fired) {
+      _actionAimDirection.setFrom(_activeDir);
+      // Cà phê có thể cho phát kế tiếp tới trước khi động tác ném cũ kết thúc.
+      if (!isDashing && _activeDir.x.abs() > 0.15) {
+        _faceSign = _activeDir.x < 0 ? -1 : 1;
+      }
+      _actionFaceSign = _faceSign;
+      _weaponActionTime = _weaponActionDuration;
       if (weapon.brainpowerCost > 0) {
         currentBrainpower = math.max(
           0.0,
-          currentBrainpower - weapon.brainpowerCost,
+          currentBrainpower -
+              weapon.brainpowerCost *
+                  (weapon.kind == WeaponKind.laptop &&
+                          evolved(WeaponKind.laptop)
+                      ? 1.25
+                      : 1),
         );
         _publishBrainpower(force: true);
       }
       final rateMult = _coffeeBuffTimer > 0 ? 0.72 : 1.0;
-      _fireTimer = weapon.fireCooldown * rateMult;
+      final projectile =
+          weapon.kind != WeaponKind.laptop &&
+          weapon.kind != WeaponKind.textbook;
+      _fireTimer =
+          weapon.fireCooldown *
+          rateMult *
+          (projectile && hasRapidNotes ? 0.9 : 1);
     }
+    if (fired) _updateWeaponPose(0);
+  }
+
+  /// Cấu hình điểm cầm theo hình từng món, chỉ chạy khi nạp/đổi vũ khí.
+  void refreshEvolutionLook() {
+    _configureHeldWeapon();
+    _updateWeaponPose(0);
+  }
+
+  void _configureHeldWeapon() {
+    final held = _heldWeapon;
+    if (held == null || held.sprite == null) return;
+    final (
+      longSide,
+      gripX,
+      gripY,
+      twoHanded,
+      duration,
+      kick,
+      muzzleY,
+    ) = switch (activeWeapon.kind) {
+      WeaponKind.pen => (40.0, 0.20, 0.70, false, 0.14, 5.0, 0.48),
+      WeaponKind.laptop => (42.0, 0.25, 0.76, true, 0.20, 8.0, 0.40),
+      WeaponKind.boba => (34.0, 0.43, 0.72, true, 0.16, 4.0, 0.64),
+      WeaponKind.usb => (30.0, 0.30, 0.65, false, 0.24, 0.0, 0.50),
+      WeaponKind.textbook => (36.0, 0.28, 0.70, false, 0.26, 0.0, 0.50),
+    };
+    final source = held.sprite!.srcSize;
+    final evolution = WeaponEvolution.values
+        .where((e) => e.weapon == activeWeapon.kind && evolved(e.weapon))
+        .firstOrNull;
+    final scale =
+        longSide *
+        (evolution == null ? 1 : 1.12) /
+        math.max(source.x, source.y);
+    held.paint.colorFilter = evolution == null
+        ? null
+        : ColorFilter.mode(
+            evolution.color.withValues(alpha: .24),
+            BlendMode.srcATop,
+          );
+    held.size.setValues(source.x * scale, source.y * scale);
+    held.anchor = Anchor(gripX, gripY);
+    _gripHand?.position.setValues(held.size.x * gripX, held.size.y * gripY);
+    _supportHand?.position.setValues(held.size.x * 0.66, held.size.y * 0.68);
+    _twoHanded = twoHanded;
+    _weaponActionDuration = duration;
+    _weaponKick = kick;
+    _muzzleFractionY = muzzleY;
+  }
+
+  /// Chỉ cập nhật transform trên thân, vũ khí và hai bàn tay đã tạo sẵn.
+  /// Bóng/hitbox giữ nguyên; không tạo ảnh, Effect hay Vector2 trong mỗi frame.
+  void _updateWeaponPose(double dt) {
+    final held = _heldWeapon;
+    if (held == null) return;
+    _weaponActionTime = math.max(0, _weaponActionTime - dt);
+    _equipTime = math.max(0, _equipTime - dt);
+    final kind = activeWeapon.kind;
+    // Giữ hướng trong một nhát vung/ném; đổi mục tiêu không bẻ tay giữa chừng.
+    final poseDir = _locksAttackPose ? _actionAimDirection : _activeDir;
+    final remaining = _weaponActionTime / _weaponActionDuration;
+    final progress = 1 - remaining;
+    double swing = 0;
+    double reach = 0;
+    if (remaining > 0 && kind == WeaponKind.textbook) {
+      // Vung nhanh qua mục tiêu, rồi thu tay lại; đảo cung khi quay trái.
+      if (progress < 0.6) {
+        final pull = 1 - progress / 0.6;
+        swing = (-0.9 + 1.9 * (1 - pull * pull)) * _faceSign;
+      } else {
+        final settle = (1 - progress) / 0.4;
+        swing = settle * settle * _faceSign;
+      }
+      reach = math.sin(progress * math.pi) * 9;
+    } else if (remaining > 0 && kind == WeaponKind.usb) {
+      reach = math.sin(progress * math.pi) * 7;
+      swing = -math.sin(progress * math.pi * 2) * 0.4 * _faceSign;
+    }
+    // Đẩy lùi ngay ở thời điểm khai hỏa, trả nòng nhanh bằng đường cong bậc ba.
+    final recoil = remaining * remaining * remaining * _weaponKick;
+    final stride = math.sin(_walkPhase);
+    final step = math.cos(_walkPhase * 2);
+    final bob = -(1 - step) * 1.25 * _moveBlend;
+    final breath = math.sin(_blinkTime * 3.0) * (1 - _moveBlend);
+    final charge = activeWeapon.chargeDuration > 0
+        ? (weaponChargeTimer / activeWeapon.chargeDuration).clamp(0.0, 1.0)
+        : 0.0;
+    final arm = 4 + reach - recoil - charge * 2;
+    held.position.setValues(
+      size.x * 0.5 + _faceSign * 12 + poseDir.x * arm,
+      size.y * 0.5 +
+          8 +
+          poseDir.y * arm +
+          bob * 0.65 +
+          breath * 0.35 +
+          _equipTime / 0.12 * 5,
+    );
+    held.angle =
+        math.atan2(poseDir.y, poseDir.x) +
+        swing +
+        math.sin(_blinkTime * 55) * charge * 0.015;
+    held.scale.y = _faceSign;
+    // Hai ngưỡng tránh nhấp nháy lớp trước/sau khi ngắm sát vai.
+    if (poseDir.y < -0.45) _weaponBehindBody = true;
+    if (poseDir.y > -0.25) _weaponBehindBody = false;
+    final desiredPriority = _weaponBehindBody ? -1 : 1;
+    if (held.priority != desiredPriority) held.priority = desiredPriority;
+    final opacity = _bodyAnim?.opacity ?? 1;
+    held.opacity = kind == WeaponKind.usb && remaining > 0.55 ? 0 : opacity;
+    _gripHand?.visible = opacity > 0.5;
+    _supportHand?.visible = _twoHanded && opacity > 0.5;
+    final squash = step * _moveBlend * 0.018;
+    _bodyAnim?.scale.setValues(
+      _faceSign * (1 - squash * 0.5 - breath * 0.004),
+      1 + squash + breath * 0.008,
+    );
+    _bodyAnim?.angle = isDashing
+        ? _dashDirection.x * 0.12
+        : -_moveDirection.x * _moveBlend * 0.055 + stride * _moveBlend * 0.018;
+    _bodyAnim?.position.setValues(
+      size.x * 0.5 - _activeDir.x * recoil * 0.12,
+      size.y * 0.9 + bob - _activeDir.y * recoil * 0.12,
+    );
   }
 
   /// Làm mới mục tiêu gần nhất mỗi 0.15s bằng khoảng cách bình phương
   void _updateActiveAimDirection(double dt) {
+    // Kéo nút Bắn phải ưu tiên hướng người chơi, kể cả khi có quái ở gần.
+    if (_hasManualAim || !game.controls.autoAimEnabled) {
+      _activeDir.setFrom(_hasManualAim ? _aimDirection : _facingDirection);
+      return;
+    }
     const maxAimRange = GameConstants.bulletMaxDistance + 40.0;
     const maxAimRangeSq = maxAimRange * maxAimRange;
 
@@ -650,11 +1079,12 @@ class PlayerComponent extends PositionComponent
         _cachedEnemyTarget = null;
       }
     } else if (lockedBoss != null) {
-      final dx = lockedBoss.position.x - position.x;
-      final dy = lockedBoss.position.y - position.y;
+      final target = lockedBoss.aimTarget;
+      final dx = target.x - position.x;
+      final dy = target.y - position.y;
       if (dx * dx + dy * dy <= maxAimRangeSq) {
-        targetX = lockedBoss.position.x;
-        targetY = lockedBoss.position.y;
+        targetX = target.x;
+        targetY = target.y;
       } else {
         _cachedBossTarget = null;
       }
@@ -696,7 +1126,8 @@ class PlayerComponent extends PositionComponent
       final dx = enemy.position.x - px;
       final dy = enemy.position.y - py;
       final dSq = dx * dx + dy * dy;
-      if (dSq < bestDistSq) {
+      if (dSq < bestDistSq &&
+          !game.arena.blocksShot(px, py, enemy.position.x, enemy.position.y)) {
         bestDistSq = dSq;
         bestEnemy = enemy;
       }
@@ -707,7 +1138,8 @@ class PlayerComponent extends PositionComponent
       final dx = boss.position.x - px;
       final dy = boss.position.y - py;
       final dSq = dx * dx + dy * dy;
-      if (dSq < bestDistSq) {
+      if (dSq < bestDistSq &&
+          !game.arena.blocksShot(px, py, boss.aimTarget.x, boss.aimTarget.y)) {
         bestEnemy = null;
         bestBoss = boss;
       }
@@ -747,6 +1179,20 @@ class PlayerComponent extends PositionComponent
       game.playerBrainpowerNotifier.value = currentBrainpower;
       game.playerMaxBrainpowerNotifier.value = maxBrainpower;
     }
+    _publishClassSkill();
+  }
+
+  void _publishClassSkill() {
+    final quantized = classSkillCooldownRemaining <= 0.001
+        ? 0.0
+        : (classSkillCooldownRemaining * 10).ceil() / 10;
+    if (quantized != _lastSkillCooldown) {
+      _lastSkillCooldown = quantized;
+      game.classSkillCooldownNotifier.value = quantized;
+    }
+    game.classSkillAvailableNotifier.value =
+        classSkillCooldownRemaining <= 0.001 &&
+        currentBrainpower >= classInfo.skill.cost;
   }
 
   void _syncHud() {

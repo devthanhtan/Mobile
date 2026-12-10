@@ -114,7 +114,7 @@ void _audioSettingsTests() {
       });
       await service.init();
       final gate = Completer<void>();
-      pools.last.startGate = gate;
+      pools[2].startGate = gate;
       service.playUiClick();
       await flushAudio();
       final exiting = service.suspendForExit();
@@ -129,17 +129,17 @@ void _audioSettingsTests() {
       expect(service.sfxEnabled, isTrue);
       service.playUiClick();
       await flushAudio();
-      expect(pools.length, 3);
+      expect(pools.length, AudioSettingsService.sfxFiles.length);
       service.didChangeAppLifecycleState(AppLifecycleState.resumed);
       await service.prepareSfx();
-      expect(pools.length, 6);
+      expect(pools.length, AudioSettingsService.sfxFiles.length * 2);
       await service.releaseSfx();
       service.dispose();
     },
   );
 
   test(
-    'Concurrent preload and repeated SFX reuse the same three pools',
+    'Concurrent preload and repeated SFX reuse the same prepared pools',
     () async {
       final pools = <String, FakeAudioPool>{};
       var creations = 0;
@@ -148,12 +148,12 @@ void _audioSettingsTests() {
         return pools[file] = FakeAudioPool();
       });
       await Future.wait([service.init(), service.init(), service.prepareSfx()]);
-      expect(creations, 3);
+      expect(creations, AudioSettingsService.sfxFiles.length);
       for (var i = 0; i < 100; i++) {
         service.playUiClick();
         await flushAudio();
       }
-      expect(creations, 3);
+      expect(creations, AudioSettingsService.sfxFiles.length);
       expect(pools[GameConstants.sfxUiAudio]!.plays, 100);
       await service.setSfxVolume(.4);
       service.playUiClick();
@@ -170,6 +170,30 @@ void _audioSettingsTests() {
   );
 
   test(
+    'Notification shade keeps prepared sounds active without rebuilding pools',
+    () async {
+      final pools = <FakeAudioPool>[];
+      final service = AudioSettingsService.forTesting((_) async {
+        final pool = FakeAudioPool();
+        pools.add(pool);
+        return pool;
+      });
+      await service.init();
+      service.didChangeAppLifecycleState(AppLifecycleState.inactive);
+      service.playDash();
+      await flushAudio();
+      expect(pools.length, AudioSettingsService.sfxFiles.length);
+      expect(pools[1].plays, 1);
+      expect(pools.every((p) => p.disposals == 0), isTrue);
+      service.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await service.prepareSfx();
+      expect(pools.length, AudioSettingsService.sfxFiles.length);
+      await service.releaseSfx();
+      service.dispose();
+    },
+  );
+
+  test(
     'Backgrounding waits for pending starts and recreates pools on resume',
     () async {
       final pools = <FakeAudioPool>[];
@@ -180,10 +204,10 @@ void _audioSettingsTests() {
       });
       await service.init();
       final gate = Completer<void>();
-      pools.last.startGate = gate;
+      pools[2].startGate = gate;
       service.playUiClick();
       await flushAudio();
-      expect(pools.last.plays, 1);
+      expect(pools[2].plays, 1);
       service.didChangeAppLifecycleState(AppLifecycleState.paused);
       service.playDash();
       await flushAudio();
@@ -193,10 +217,10 @@ void _audioSettingsTests() {
       expect(pools.every((pool) => pool.disposals == 1), isTrue);
       service.didChangeAppLifecycleState(AppLifecycleState.resumed);
       await service.prepareSfx();
-      expect(pools.length, 6);
+      expect(pools.length, AudioSettingsService.sfxFiles.length * 2);
       service.playDash();
       await flushAudio();
-      expect(pools[4].plays, 1);
+      expect(pools[AudioSettingsService.sfxFiles.length + 1].plays, 1);
       await service.releaseSfx();
       service.dispose();
     },
@@ -224,7 +248,7 @@ void _audioSettingsTests() {
       gate.complete(pools.first);
       await Future.wait([initialization, release])
           .timeout(const Duration(seconds: 5));
-      expect(pools.length, 3);
+      expect(pools.length, AudioSettingsService.sfxFiles.length);
       expect(
         pools.every((pool) => pool.disposals == 1 && pool.plays == 0),
         isTrue,
