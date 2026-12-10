@@ -86,7 +86,9 @@ class ReturnPortalComponent extends PositionComponent
   SpriteAnimationComponent? _portalAnim;
   double _blinkTime = 0.0;
   bool _triggered = false;
+  bool _readyToEnter = false;
   static const double _enterRadiusSq = 58.0 * 58.0;
+  static const double _leaveRadiusSq = 96.0 * 96.0;
 
   static final Paint _ringPaint = Paint()
     ..style = PaintingStyle.stroke
@@ -136,7 +138,13 @@ class ReturnPortalComponent extends PositionComponent
     if (player == null || !player.isMounted) return;
     final dx = player.position.x - position.x;
     final dy = player.position.y - position.y;
-    if (dx * dx + dy * dy <= _enterRadiusSq) {
+    final distanceSq = dx * dx + dy * dy;
+    // Rời vùng cổng trước để không tự về sảnh khi cổng mọc dưới chân.
+    if (!_readyToEnter) {
+      _readyToEnter = distanceSq > _leaveRadiusSq;
+      return;
+    }
+    if (distanceSq <= _enterRadiusSq) {
       _triggered = true;
       game.completeStageThroughPortal();
     }

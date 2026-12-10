@@ -12,23 +12,37 @@ import 'package:huit_deadline/services/stage_progress_service.dart';
 import 'package:huit_deadline/ui/game_screen.dart';
 import 'package:huit_deadline/ui/main_menu_screen.dart';
 import 'package:huit_deadline/ui/splash_screen.dart';
+import 'package:huit_deadline/ui/cutscene_screen.dart';
 import 'package:huit_deadline/ui/widgets/audio_settings_dialog.dart';
 import 'package:huit_deadline/ui/widgets/game_help_dialog.dart';
 import 'package:huit_deadline/ui/widgets/stage_map_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:huit_deadline/services/progression_service.dart';
+import 'package:huit_deadline/services/control_settings_service.dart';
+import 'package:huit_deadline/services/adventure_service.dart';
 
 void main() {
+  setUpAll(() async {
+    SharedPreferences.setMockInitialValues({CutsceneScreen.introSeenKey: true});
+    await AudioSettingsService.instance.init();
+  });
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({CutsceneScreen.introSeenKey: true});
     ProgressionService.useForTesting(ProgressionService());
     await ProgressionService.instance.init();
+    ControlSettingsService.useForTesting(ControlSettingsService());
+    await ControlSettingsService.instance.init();
+    AdventureService.useForTesting(AdventureService());
+    await AdventureService.instance.init();
   });
   for (final inMatch in [false, true]) {
     testWidgets(
       'Settings returns ${inMatch ? 'match and lobby' : 'lobby'} to initial Play screen and clears routes',
       (tester) async {
-        SharedPreferences.setMockInitialValues({GameHelpDialog.seenKey: true});
+        SharedPreferences.setMockInitialValues({
+          CutsceneScreen.introSeenKey: true,
+          GameHelpDialog.seenKey: true,
+        });
         tester.view.physicalSize = const Size(854, 400);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
@@ -72,6 +86,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(previousGame.paused, isTrue);
         await tester.tap(find.byKey(const Key('settings_home_button')));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(find.byKey(const Key('confirm_home')));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
         await tester.pumpAndSettle();
         expect(find.byType(SplashScreen), findsOneWidget);
         expect(find.byType(MainMenuScreen, skipOffstage: false), findsNothing);
@@ -98,7 +117,10 @@ void main() {
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
-      SharedPreferences.setMockInitialValues({GameHelpDialog.seenKey: true});
+      SharedPreferences.setMockInitialValues({
+        CutsceneScreen.introSeenKey: true,
+        GameHelpDialog.seenKey: true,
+      });
       final calls = <String>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         SystemChannels.platform,
@@ -130,6 +152,11 @@ void main() {
       final musicEnabled = audio.musicEnabled;
       final sfxEnabled = audio.sfxEnabled;
       await tester.tap(find.byKey(const Key('settings_exit_button')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const Key('confirm_exit')));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
       await tester.pumpAndSettle();
       expect(
         calls.where((method) => method == 'SystemNavigator.pop').length,
@@ -181,7 +208,9 @@ void main() {
     testWidgets(
       'First Play shows help once, persists after ${completeGuide ? "completion" : "close"} and skips it after reopening',
       (tester) async {
-        SharedPreferences.setMockInitialValues({});
+        SharedPreferences.setMockInitialValues({
+          CutsceneScreen.introSeenKey: true,
+        });
         tester.view.physicalSize = const Size(854, 400);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
@@ -251,7 +280,9 @@ void main() {
   testWidgets(
     'Help fits small screens, supports all pages, and closing does not mark completed',
     (tester) async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({
+        CutsceneScreen.introSeenKey: true,
+      });
       tester.view.physicalSize = const Size(320, 320);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -296,7 +327,9 @@ void main() {
   testWidgets(
     'Splash has 1 Play button + Audio Settings, enters walkable Lobby, and Portal opens 1-1..1-4 Stage Map',
     (WidgetTester tester) async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({
+        CutsceneScreen.introSeenKey: true,
+      });
       tester.view.physicalSize = const Size(854, 400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -369,7 +402,9 @@ void main() {
   testWidgets(
     'Walkable Lobby switches hero near teammate spot and opens 1-1..1-4 Stage Map at Portal',
     (WidgetTester tester) async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({
+        CutsceneScreen.introSeenKey: true,
+      });
       tester.view.physicalSize = const Size(854, 400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -422,7 +457,9 @@ void main() {
   testWidgets(
     'StageMapDialog locks unreached stages and unlocks 1-2 after completing 1-1',
     (WidgetTester tester) async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({
+        CutsceneScreen.introSeenKey: true,
+      });
       await StageProgressService.instance.resetProgressForTest(
         unlockedMaxIndex: 0,
       );
@@ -494,7 +531,7 @@ void main() {
 
       expect(find.byType(GameScreen), findsOneWidget);
       expect(find.textContaining('1-2'), findsOneWidget);
-      expect(find.textContaining('05:00'), findsOneWidget);
+      expect(find.textContaining('02:00'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

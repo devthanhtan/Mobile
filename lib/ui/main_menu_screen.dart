@@ -7,15 +7,20 @@ import '../game/lobby_game.dart';
 import '../models/player_class.dart';
 import '../models/progression.dart';
 import '../models/stage_info.dart';
+import '../models/run_features.dart';
+import '../services/adventure_service.dart';
+import 'widgets/adventure_dialog.dart';
 import '../services/audio_settings_service.dart';
 import '../services/stage_progress_service.dart';
 import '../services/progression_service.dart';
+import '../services/control_settings_service.dart';
 import 'game_screen.dart';
 import 'widgets/audio_settings_dialog.dart';
 import 'widgets/game_controls.dart';
 import 'widgets/game_help_dialog.dart';
 import 'widgets/stage_map_dialog.dart';
 import 'widgets/workshop_dialog.dart';
+import 'widgets/navigation_dialog.dart';
 
 /// Màn hình Sảnh chờ tương tác kiểu Soul Knight:
 /// đi tới chỗ đồng đội để đổi nhân vật & đi vào cổng mở bản đồ chọn màn
@@ -42,13 +47,13 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
         LobbyGame(
           onPortalEntered: _openStageMapSelector,
           onShopNpcEntered: _openWorkshop,
-          // [TẠM THỜI] Khu vực test Boss nhanh ngay trong Sảnh chờ
-          onBossTestEntered: _openQuickBossTestPicker,
         );
     _loadHighScore();
     AudioSettingsService.instance.ensureBgmPlaying();
     StageProgressService.instance.init();
     ProgressionService.instance.init();
+    AdventureService.instance.init();
+    ControlSettingsService.instance.init();
   }
 
   Future<void> _loadHighScore() async {
@@ -63,14 +68,10 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
     } catch (_) {}
   }
 
-  Future<void> _openStageMapSelector() =>
-      _openStagePicker(quickBossTest: false);
-
-  Future<void> _openQuickBossTestPicker() =>
-      _openStagePicker(quickBossTest: true);
-
-  Future<void> _openStagePicker({required bool quickBossTest}) async {
-    if (_isMapOpen || !mounted) {
+  Future<void> _openStageMapSelector({RunMode mode = RunMode.standard}) async {
+    if (_isMapOpen || !mounted) return;
+    if (mode != RunMode.standard &&
+        !StageProgressService.instance.campaignCompleted) {
       return;
     }
     _isMapOpen = true;
@@ -78,32 +79,90 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
     _lobbyGame.setMoveDirection(Vector2.zero());
     _lobbyGame.pauseEngine();
     try {
-      AudioSettingsService.instance.playUiClick();
-      final chosenStage = quickBossTest
-          ? await _QuickBossTestDialog.show(context)
-          : await StageMapDialog.show(
-              context,
-              selectedClass: _lobbyGame.selectedClass,
-              initialStage: _lastSelectedStage,
-            );
-      if (chosenStage != null && mounted) {
-        _lastSelectedStage = chosenStage;
-        await Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (context) => GameScreen(
-              selectedClass: _lobbyGame.selectedClass,
-              selectedStage: chosenStage,
-              quickBossTest: quickBossTest,
+      final chosen = await StageMapDialog.show(
+        context,
+        selectedClass: _lobbyGame.selectedClass,
+        initialStage: _lastSelectedStage,
+        mode: mode,
+      );
+      if (chosen == null || !mounted) return;
+      await AdventureService.instance.init();
+      if (!mounted) return;
+      final saved = AdventureService.instance.checkpoint;
+      RunCheckpoint? resume;
+      if (saved != null) {
+        final oldStage = StageInfo.availableStages.firstWhere(
+          (s) => s.id == saved.stage,
+        );
+        final saveNote = saved.data['version'] == 2
+            ? 'Trận cũ giữ hành trang lúc lưu.'
+            : 'Lượt này được lưu từ bản cũ, chưa ghi đầy đủ trạng thái quái và đạn.';
+        final choice = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            backgroundColor: GameConstants.pixelInk,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+              side: const BorderSide(color: GameConstants.pixelGold, width: 2),
             ),
+            title: const Text('Bạn còn một trận đang dở'),
+            content: SingleChildScrollView(
+              child: Text(
+                'Trận cũ: màn ${oldStage.stageCode} • ${PlayerClassInfo.getByType(PlayerClassType.values.byName(saved.hero)).name} • ${saved.mode.title}.\nTiếp tục trận này hay bắt đầu lượt mới ở màn ${chosen.stageCode}?\n$saveNote',
+              ),
+            ),
+            actions: [
+              TextButton(
+                key: const Key('cancel_navigation'),
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Để sau'),
+              ),
+              OutlinedButton(
+                key: const Key('start_new_match'),
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white70,
+                ),
+                child: const Text('Chơi lượt mới'),
+              ),
+              FilledButton(
+                key: const Key('continue_saved_match'),
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                style: FilledButton.styleFrom(
+                  backgroundColor: GameConstants.pixelGold,
+                  foregroundColor: GameConstants.pixelInk,
+                ),
+                child: const Text('Tiếp tục trận cũ'),
+              ),
+            ],
           ),
         );
-        if (mounted) _loadHighScore();
+        if (choice == null || !mounted) return;
+        if (choice) resume = saved;
       }
+      final actualStage = resume == null
+          ? chosen
+          : StageInfo.availableStages.firstWhere((s) => s.id == resume!.stage);
+      _lastSelectedStage = actualStage;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => GameScreen(
+            selectedClass: resume == null
+                ? _lobbyGame.selectedClass
+                : PlayerClassInfo.getByType(
+                    PlayerClassType.values.byName(resume.hero),
+                  ),
+            selectedStage: actualStage,
+            runMode: resume?.mode ?? mode,
+            resumeCheckpoint: resume,
+          ),
+        ),
+      );
+      if (mounted) _loadHighScore();
     } finally {
       if (mounted) {
         _isMapOpen = false;
         _lobbyGame.clearPortalTriggerCooldown();
-        _lobbyGame.clearBossTestTriggerCooldown();
         _lobbyGame.setMoveDirection(Vector2.zero());
         if (!wasPaused && ModalRoute.of(context)?.isCurrent == true) {
           _lobbyGame.resumeEngine();
@@ -111,6 +170,34 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
       }
     }
   }
+
+  Future<void> _openAdventures() async {
+    RunMode? mode;
+    await _withLobbyPaused(() async {
+      mode = await AdventureDialog.show(context);
+      return null;
+    });
+    if (mounted && mode != null) await _openStageMapSelector(mode: mode!);
+  }
+
+  Future<void> _openInventory() => _withLobbyPaused(() async {
+    await WorkshopDialog.showInventory(context, _lobbyGame.selectedClass);
+    return null;
+  });
+  Future<void> _leaveLobby() => _withLobbyPaused(() async {
+    final ok = await confirmGameNavigation(
+      context,
+      destination: 'home',
+      title: 'Về màn hình chính?',
+      message: 'Bạn có muốn về màn hình chờ có nút Chơi không?',
+      confirmLabel: 'Về màn hình chính',
+    );
+    if (ok && mounted) {
+      Navigator.of(context).pushNamedAndRemoveUntil('/start', (_) => false);
+      return SettingsAction.home;
+    }
+    return null;
+  });
 
   Future<void> _openAudioSettings() =>
       _withLobbyPaused(() => AudioSettingsDialog.show(context));
@@ -150,175 +237,197 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
     final screenSize = MediaQuery.sizeOf(context);
     final isCompact = screenSize.width < 720 || screenSize.height < 380;
 
-    return Scaffold(
-      backgroundColor: GameConstants.backgroundColor,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          // 1. Phòng chờ Safe Room có thể điều khiển nhân vật đi lại
-          RepaintBoundary(child: GameWidget(game: _lobbyGame)),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _leaveLobby();
+      },
+      child: Scaffold(
+        backgroundColor: GameConstants.backgroundColor,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            // 1. Phòng chờ Safe Room có thể điều khiển nhân vật đi lại
+            RepaintBoundary(child: GameWidget(game: _lobbyGame)),
 
-          // 2. Thanh HUD phía trên (Hồ sơ SV góc trái + Chỉ dẫn giữa + Nút tiện ích phải)
-          SafeArea(
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: isCompact ? 8.0 : GameConstants.hudTopPaddingH,
-                  vertical: isCompact ? 6.0 : GameConstants.hudTopPaddingV,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Góc trên trái: Thẻ hồ sơ sinh viên HUIT
-                    RepaintBoundary(
-                      child: ValueListenableBuilder<PlayerClassInfo>(
-                        valueListenable: _lobbyGame.selectedClassNotifier,
-                        builder: (context, hero, _) {
-                          return ListenableBuilder(
-                            listenable: ProgressionService.instance,
-                            builder: (context, _) => _HeroProfileCard(
-                              hero: hero,
-                              stats: ProgressionService.instance.loadout
-                                  .statsFor(hero),
-                              highScore: _highScore,
-                              isCompact: isCompact,
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                    SizedBox(width: isCompact ? 6.0 : 10.0),
-
-                    // Góc trên giữa: Thanh chỉ dẫn ngữ cảnh gọn gàng (không chặn cảm ứng)
-                    Expanded(
-                      child: RepaintBoundary(
-                        child: ValueListenableBuilder<LobbyInteractionTarget>(
-                          valueListenable: _lobbyGame.nearbyInteractionNotifier,
-                          builder: (context, target, _) {
-                            return _LobbyContextBanner(
-                              target: target,
-                              isCompact: isCompact,
+            // 2. Thanh HUD phía trên (Hồ sơ SV góc trái + Chỉ dẫn giữa + Nút tiện ích phải)
+            SafeArea(
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isCompact ? 8.0 : GameConstants.hudTopPaddingH,
+                    vertical: isCompact ? 6.0 : GameConstants.hudTopPaddingV,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Góc trên trái: Thẻ hồ sơ sinh viên HUIT
+                      RepaintBoundary(
+                        child: ValueListenableBuilder<PlayerClassInfo>(
+                          valueListenable: _lobbyGame.selectedClassNotifier,
+                          builder: (context, hero, _) {
+                            return ListenableBuilder(
+                              listenable: ProgressionService.instance,
+                              builder: (context, _) => GestureDetector(
+                                key: const Key('lobby_inventory_button'),
+                                onTap: _openInventory,
+                                child: _HeroProfileCard(
+                                  hero: hero,
+                                  stats: ProgressionService.instance
+                                      .loadoutFor(hero.type)
+                                      .statsFor(hero),
+                                  highScore: _highScore,
+                                  isCompact: isCompact,
+                                ),
+                              ),
                             );
                           },
                         ),
                       ),
-                    ),
-                    SizedBox(width: isCompact ? 6.0 : 10.0),
+                      SizedBox(width: isCompact ? 6.0 : 10.0),
 
-                    // Góc trên phải: Nút tạm Test Boss + Bản đồ Màn chơi + Cài đặt âm thanh
-                    RepaintBoundary(
-                      child: _LobbyTopActions(
-                        isCompact: isCompact,
-                        onOpenBossTest: _openQuickBossTestPicker,
-                        onOpenStageMap: _openStageMapSelector,
-                        onOpenAudioSettings: _openAudioSettings,
-                        onOpenHelp: _openHelp,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-
-          SafeArea(
-            child: Align(
-              alignment: Alignment.topRight,
-              child: Padding(
-                padding: EdgeInsets.only(
-                  right: isCompact ? 12 : 24,
-                  top: isCompact ? 124 : 86,
-                ),
-                child: ListenableBuilder(
-                  listenable: ProgressionService.instance,
-                  builder: (context, _) => OutlinedButton.icon(
-                    key: const Key('lobby_workshop_button'),
-                    onPressed: _openWorkshop,
-                    style: OutlinedButton.styleFrom(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(
-                          GameConstants.hudCornerRadius,
+                      // Góc trên giữa: Thanh chỉ dẫn ngữ cảnh gọn gàng (không chặn cảm ứng)
+                      Expanded(
+                        child: RepaintBoundary(
+                          child: ValueListenableBuilder<LobbyInteractionTarget>(
+                            valueListenable:
+                                _lobbyGame.nearbyInteractionNotifier,
+                            builder: (context, target, _) {
+                              return _LobbyContextBanner(
+                                target: target,
+                                isCompact: isCompact,
+                              );
+                            },
+                          ),
                         ),
                       ),
-                      backgroundColor: GameConstants.hudSurfaceColor,
-                      foregroundColor: GameConstants.pixelGold,
-                      side: const BorderSide(
-                        color: GameConstants.pixelGold,
-                        width: 2,
-                      ),
-                      padding: EdgeInsets.symmetric(
-                        horizontal: isCompact ? 10 : 12,
-                        vertical: isCompact ? 8 : 10,
-                      ),
-                    ),
-                    icon: Image.asset(
-                      'assets/images/${GameConstants.npcAdvisorPath}',
-                      width: 24,
-                      height: 24,
-                      filterQuality: FilterQuality.none,
-                    ),
-                    label: Text(
-                      'HỖ TRỢ SV\n${ProgressionService.instance.coins} ĐC • ${ProgressionService.instance.trainingPoints} ĐRL',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+                      SizedBox(width: isCompact ? 6.0 : 10.0),
 
-          // 3. Joystick di chuyển góc dưới trái
-          SafeArea(
-            child: Align(
-              alignment: Alignment.bottomLeft,
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: isCompact ? 14.0 : GameConstants.hudBottomMarginH,
-                  bottom: isCompact ? 12.0 : GameConstants.hudBottomMarginV,
-                ),
-                child: RepaintBoundary(
-                  child: VirtualJoystick(
-                    size: isCompact ? 108.0 : GameConstants.hudJoystickSize,
-                    knobRadius: isCompact
-                        ? 20.0
-                        : GameConstants.hudJoystickKnobRadius,
-                    onDirectionChanged: _lobbyGame.setMoveDirection,
+                      // Góc trên phải: Bản đồ Màn chơi + Cài đặt âm thanh
+                      RepaintBoundary(
+                        child: _LobbyTopActions(
+                          isCompact: isCompact,
+                          onOpenStageMap: _openStageMapSelector,
+                          onOpenAudioSettings: _openAudioSettings,
+                          onOpenHelp: _openHelp,
+                          onOpenAdventures: _openAdventures,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-          ),
 
-          // 4. Nút Tương tác ngữ cảnh khung pixel ở góc dưới phải
-          SafeArea(
-            child: Align(
-              alignment: Alignment.bottomRight,
-              child: Padding(
-                padding: EdgeInsets.only(
-                  right: isCompact ? 16.0 : GameConstants.hudBottomMarginH + 4,
-                  bottom: isCompact ? 14.0 : GameConstants.hudBottomMarginV + 4,
-                ),
-                child: RepaintBoundary(
-                  child: ValueListenableBuilder<LobbyInteractionTarget>(
-                    valueListenable: _lobbyGame.nearbyInteractionNotifier,
-                    builder: (context, target, _) {
-                      return _LobbyInteractButton(
-                        target: target,
-                        isCompact: isCompact,
-                        onPressed: _lobbyGame.interactOrStep,
-                      );
-                    },
+            SafeArea(
+              child: Align(
+                alignment: Alignment.topRight,
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    right: isCompact ? 12 : 24,
+                    top: isCompact ? 124 : 86,
+                  ),
+                  child: ListenableBuilder(
+                    listenable: ProgressionService.instance,
+                    builder: (context, _) => OutlinedButton.icon(
+                      key: const Key('lobby_workshop_button'),
+                      onPressed: _openWorkshop,
+                      style: OutlinedButton.styleFrom(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            GameConstants.hudCornerRadius,
+                          ),
+                        ),
+                        backgroundColor: GameConstants.hudSurfaceColor,
+                        foregroundColor: GameConstants.pixelGold,
+                        side: const BorderSide(
+                          color: GameConstants.pixelGold,
+                          width: 2,
+                        ),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isCompact ? 10 : 12,
+                          vertical: isCompact ? 8 : 10,
+                        ),
+                      ),
+                      icon: Image.asset(
+                        'assets/images/${GameConstants.npcAdvisorPath}',
+                        width: 24,
+                        height: 24,
+                        filterQuality: FilterQuality.none,
+                      ),
+                      label: Text(
+                        'HỖ TRỢ SV\n${ProgressionService.instance.coins} ĐC • ${ProgressionService.instance.trainingPoints} ĐRL',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+
+            SafeArea(
+              child: ListenableBuilder(
+                listenable: ControlSettingsService.instance,
+                builder: (context, _) => LayoutBuilder(
+                  builder: (context, constraints) {
+                    final rect = ControlSettingsService.instance.rectFor(
+                      TouchControl.move,
+                      constraints.biggest,
+                    );
+                    return Stack(
+                      children: [
+                        Positioned.fromRect(
+                          rect: rect,
+                          child: RepaintBoundary(
+                            child: VirtualJoystick(
+                              size: rect.width,
+                              knobRadius: rect.width * 22 / 124,
+                              onDirectionChanged: _lobbyGame.setMoveDirection,
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+
+            // 4. Nút Tương tác ngữ cảnh khung pixel ở góc dưới phải
+            SafeArea(
+              child: Align(
+                alignment: Alignment.bottomRight,
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    right: isCompact
+                        ? 16.0
+                        : GameConstants.hudBottomMarginH + 4,
+                    bottom: isCompact
+                        ? 14.0
+                        : GameConstants.hudBottomMarginV + 4,
+                  ),
+                  child: RepaintBoundary(
+                    child: ValueListenableBuilder<LobbyInteractionTarget>(
+                      valueListenable: _lobbyGame.nearbyInteractionNotifier,
+                      builder: (context, target, _) {
+                        return _LobbyInteractButton(
+                          target: target,
+                          isCompact: isCompact,
+                          onPressed: _lobbyGame.interactOrStep,
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -616,9 +725,6 @@ class _LobbyContextBanner extends StatelessWidget {
       borderColor = GameConstants.pixelCyan;
     } else if (target.isShopNpc) {
       borderColor = GameConstants.pixelGold;
-    } else if (target.isBossTest) {
-      // [TẠM THỜI] Khu vực test Boss nhanh
-      borderColor = GameConstants.pixelDangerRed;
     } else if (hero != null) {
       borderColor = hero.themeColor;
     } else {
@@ -732,49 +838,6 @@ class _LobbyContextBanner extends StatelessWidget {
       );
     }
 
-    // 1b. [TẠM THỜI] Khi đứng gần cổng Test Boss nhanh
-    if (target.isBossTest) {
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.whatshot_rounded,
-            color: GameConstants.pixelGold,
-            size: isCompact ? 16.0 : 18.0,
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '[TẠM] CỔNG TEST BOSS',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GameConstants.hudTextStyle(
-                    fontSize: isCompact ? 9.2 : 10.5,
-                    color: GameConstants.pixelGold,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                Text(
-                  'Nhấn TEST BOSS để đấu ngay 1 trong 4 Boss',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: GameConstants.hudTextStyle(
-                    fontSize: isCompact ? 8.2 : 9.2,
-                    color: GameConstants.hudTextPrimaryColor,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
-    }
-
     // 2. Khi đứng gần đồng đội trong sảnh
     if (hero != null) {
       return Row(
@@ -858,20 +921,20 @@ class _LobbyContextBanner extends StatelessWidget {
   }
 }
 
-/// Cụm nút tiện ích góc trên phải: Nút tạm Test Boss + Bản đồ Chọn Màn + Cài đặt âm thanh (>=48dp)
+/// Cụm nút tiện ích góc trên phải: Bản đồ Chọn Màn + Cài đặt âm thanh (>=48dp)
 class _LobbyTopActions extends StatelessWidget {
   final bool isCompact;
-  final VoidCallback onOpenBossTest;
   final VoidCallback onOpenStageMap;
   final VoidCallback onOpenAudioSettings;
   final VoidCallback onOpenHelp;
+  final VoidCallback onOpenAdventures;
 
   const _LobbyTopActions({
     required this.isCompact,
-    required this.onOpenBossTest,
     required this.onOpenStageMap,
     required this.onOpenAudioSettings,
     required this.onOpenHelp,
+    required this.onOpenAdventures,
   });
 
   @override
@@ -920,54 +983,13 @@ class _LobbyTopActions extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        // [TẠM THỜI] Khu vực test Boss nhanh: nút chọn thẳng 4 Boss (>= 48dp)
-        Container(
-          constraints: const BoxConstraints(
-            minWidth: outerButtonSize,
-            minHeight: outerButtonSize,
-          ),
-          height: outerButtonSize,
-          decoration: GameConstants.hudPixelBoxDecoration(
-            color: GameConstants.hudBossPanelBgColor,
-            borderColor: GameConstants.pixelDangerRed,
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              key: const Key('lobby_boss_test_button'),
-              borderRadius: BorderRadius.circular(
-                GameConstants.hudCornerRadius,
-              ),
-              onTap: onOpenBossTest,
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: isCompact ? 6.0 : 8.0,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.whatshot_rounded,
-                      color: GameConstants.hudGoldColor,
-                      size: isCompact ? 15.0 : 17.0,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      isCompact ? 'BOSS' : '[TẠM] BOSS',
-                      style: GameConstants.hudTextStyle(
-                        fontSize: isCompact ? 9.5 : 10.5,
-                        color: GameConstants.hudGoldColor,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+        utility(
+          const Key('lobby_adventure_button'),
+          Icons.emoji_events_rounded,
+          'Hồ sơ • Tiếp tục • Thử thách',
+          onOpenAdventures,
         ),
         SizedBox(width: buttonGap),
-
         // Nút mở nhanh Bản đồ Chọn Màn (vùng chạm >= 48dp)
         Container(
           constraints: const BoxConstraints(
@@ -1097,14 +1119,6 @@ class _LobbyInteractButtonState extends State<_LobbyInteractButton> {
       accent = GameConstants.pixelGold;
       borderColor = GameConstants.pixelGold;
       bgColor = const Color(0xE62E2208);
-    } else if (target.isBossTest) {
-      // [TẠM THỜI] Khu vực test Boss nhanh
-      icon = Icons.whatshot_rounded;
-      label = 'TEST BOSS';
-      subBadge = '4 BOSS';
-      accent = GameConstants.hudGoldColor;
-      borderColor = GameConstants.pixelDangerRed;
-      bgColor = GameConstants.hudBossPanelBgColor;
     } else if (target.hero != null) {
       icon = Icons.swap_horiz_rounded;
       label = 'ĐỔI NV';
@@ -1215,234 +1229,6 @@ class _LobbyInteractButtonState extends State<_LobbyInteractButton> {
                   ],
                 ),
               ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// [TẠM THỜI] Khu vực test Boss nhanh: hộp thoại chọn thẳng 1 trong 4 Boss (1-1..1-4) không cần mở khóa
-class _QuickBossTestDialog extends StatelessWidget {
-  const _QuickBossTestDialog();
-
-  static Future<StageInfo?> show(BuildContext context) {
-    return showDialog<StageInfo>(
-      context: context,
-      builder: (_) => const _QuickBossTestDialog(),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final stages = StageInfo.availableStages;
-
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 620, maxHeight: 330),
-        child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: GameConstants.hudPixelBoxDecoration(
-            color: GameConstants.pixelInk,
-            borderColor: GameConstants.pixelDangerRed,
-            borderRadius: GameConstants.hudModalCornerRadius,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Tiêu đề hộp thoại Test Boss
-              Row(
-                children: [
-                  const Icon(
-                    Icons.whatshot_rounded,
-                    color: GameConstants.hudGoldColor,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '[TẠM] CHỌN NHANH 4 BOSS ĐỂ TEST',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GameConstants.hudTextStyle(
-                        fontSize: 13.5,
-                        color: GameConstants.hudGoldColor,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ),
-                  SizedBox(
-                    width: GameConstants.hudMinTouchTarget,
-                    height: GameConstants.hudMinTouchTarget,
-                    child: IconButton(
-                      key: const Key('close_boss_test_dialog_button'),
-                      tooltip: 'Đóng',
-                      onPressed: () {
-                        AudioSettingsService.instance.playUiClick();
-                        Navigator.of(context).pop(null);
-                      },
-                      icon: const Icon(
-                        Icons.close_rounded,
-                        color: GameConstants.hudTextPrimaryColor,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-
-              // Lưới 2x2 hiển thị đủ 4 Boss (mở khóa sẵn để test trực tiếp)
-              Expanded(
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: Row(
-                        children: [
-                          Expanded(child: _buildBossCard(context, stages[0])),
-                          const SizedBox(width: 8),
-                          Expanded(child: _buildBossCard(context, stages[1])),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Expanded(
-                      child: Row(
-                        children: [
-                          Expanded(child: _buildBossCard(context, stages[2])),
-                          const SizedBox(width: 8),
-                          Expanded(child: _buildBossCard(context, stages[3])),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBossCard(BuildContext context, StageInfo stage) {
-    return Container(
-      decoration: GameConstants.hudPixelBoxDecoration(
-        color: GameConstants.pixelPanelDark,
-        borderColor: stage.themeColor,
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: Key('quick_boss_stage_${stage.stageCode}'),
-          borderRadius: BorderRadius.circular(GameConstants.hudCornerRadius),
-          onTap: () {
-            AudioSettingsService.instance.playUiClick();
-            Navigator.of(context).pop(stage);
-          },
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            child: Row(
-              children: [
-                // Ảnh pixel của Boss
-                Container(
-                  width: 48,
-                  height: 48,
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    color: GameConstants.pixelInk,
-                    borderRadius: BorderRadius.circular(
-                      GameConstants.hudBarCornerRadius,
-                    ),
-                    border: Border.all(
-                      color: stage.themeColor.withValues(alpha: 0.75),
-                      width: 1.5,
-                    ),
-                  ),
-                  child: Image.asset(
-                    stage.bossAssetPath,
-                    fit: BoxFit.contain,
-                    filterQuality: FilterQuality.none,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                // Thông tin Màn & Boss
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 5,
-                              vertical: 1.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: stage.themeColor,
-                              borderRadius: BorderRadius.circular(
-                                GameConstants.hudBarCornerRadius,
-                              ),
-                            ),
-                            child: Text(
-                              stage.stageCode,
-                              style: GameConstants.hudTextStyle(
-                                fontSize: 9.5,
-                                color: GameConstants.pixelInk,
-                                fontWeight: FontWeight.w900,
-                                tabularNumbers: true,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              'HP ${stage.bossMaxHp.toInt()}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: GameConstants.hudTextStyle(
-                                fontSize: 9.5,
-                                color: GameConstants.pixelDangerRed,
-                                fontWeight: FontWeight.w800,
-                                tabularNumbers: true,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        stage.bossName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GameConstants.hudTextStyle(
-                          fontSize: 11.0,
-                          color: GameConstants.hudTextPrimaryColor,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      Text(
-                        stage.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GameConstants.hudTextStyle(
-                          fontSize: 9.0,
-                          color: GameConstants.hudTextSecondaryColor,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Icon(
-                  Icons.play_arrow_rounded,
-                  color: GameConstants.hudGoldColor,
-                  size: 22,
-                ),
-              ],
             ),
           ),
         ),

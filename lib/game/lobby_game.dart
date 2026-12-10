@@ -1,26 +1,27 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+
 import 'package:flame/components.dart';
 import 'package:flame/events.dart';
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import '../constants.dart';
+import '../components/honor_aura.dart';
+import '../services/adventure_service.dart';
 import '../models/player_class.dart';
 import '../services/audio_settings_service.dart';
 
 /// Mục tiêu tương tác gần người chơi trong sảnh chờ
 class LobbyInteractionTarget {
   final bool isPortal;
-  // [TẠM THỜI] Khu vực test Boss nhanh
-  final bool isBossTest;
   final bool isShopNpc;
   final PlayerClassInfo? hero;
 
   const LobbyInteractionTarget._({
     this.isPortal = false,
-    this.isBossTest = false,
     this.isShopNpc = false,
     this.hero,
   });
@@ -32,14 +33,10 @@ class LobbyInteractionTarget {
   static const LobbyInteractionTarget shopNpc = LobbyInteractionTarget._(
     isShopNpc: true,
   );
-  // [TẠM THỜI] Khu vực test Boss nhanh
-  static const LobbyInteractionTarget bossTest = LobbyInteractionTarget._(
-    isBossTest: true,
-  );
   factory LobbyInteractionTarget.hero(PlayerClassInfo hero) =>
       LobbyInteractionTarget._(hero: hero);
 
-  bool get hasTarget => isPortal || isBossTest || isShopNpc || hero != null;
+  bool get hasTarget => isPortal || isShopNpc || hero != null;
 }
 
 /// Trạng thái hoạt ảnh đơn giản của nhân vật trong phòng chờ
@@ -117,11 +114,7 @@ class _PortalGateComponent extends PositionComponent {
   late final TextPainter _activeLabel;
 
   _PortalGateComponent({required super.position})
-    : super(
-        size: Vector2(152, 82),
-        anchor: Anchor.center,
-        priority: 40,
-      ) {
+    : super(size: Vector2(152, 82), anchor: Anchor.center, priority: 40) {
     _idleLabel = TextPainter(
       text: TextSpan(
         text: 'CỔNG VÀO MÀN',
@@ -221,7 +214,10 @@ class _PortalGateComponent extends PositionComponent {
       _sparkPaint.color = i.isEven
           ? GameConstants.pixelCyan
           : GameConstants.pixelGold;
-      canvas.drawRect(Rect.fromCenter(center: Offset(sx, sy), width: 5, height: 5), _sparkPaint);
+      canvas.drawRect(
+        Rect.fromCenter(center: Offset(sx, sy), width: 5, height: 5),
+        _sparkPaint,
+      );
     }
 
     // 4. Bảng tên cổng khung pixel nổi bật ở phía trên
@@ -245,176 +241,6 @@ class _PortalGateComponent extends PositionComponent {
     _plaqueBorderPaint.color = isHighlighted
         ? GameConstants.pixelGold
         : GameConstants.pixelCyan;
-    canvas.drawRRect(plaqueRRect, _plaqueBorderPaint);
-
-    tp.paint(
-      canvas,
-      Offset(
-        plaqueRect.left + (plaqueW - tp.width) / 2,
-        plaqueRect.top + (plaqueH - tp.height) / 2,
-      ),
-    );
-  }
-}
-
-// [TẠM THỜI] Khu vực test Boss nhanh ngay trong Sảnh chờ để đấu thử 4 Boss (1-1..1-4)
-class _BossTestPortalComponent extends PositionComponent {
-  double _time = 0;
-  bool isHighlighted = false;
-
-  final Paint _shadowPaint = Paint()
-    ..color = GameConstants.pixelShadowBlack.withValues(alpha: 0.45);
-  final Paint _outerGlowPaint = Paint();
-  final Paint _innerGlowPaint = Paint();
-  final Paint _outerBorderPaint = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = 2.6;
-  final Paint _innerBorderPaint = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = 1.6;
-  final Paint _sparkPaint = Paint();
-  final Paint _plaqueBgPaint = Paint()..color = GameConstants.hudBossPanelBgColor;
-  final Paint _plaqueShadowPaint = Paint()
-    ..color = GameConstants.pixelShadowBlack;
-  final Paint _plaqueBorderPaint = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = 2.0;
-
-  late final TextPainter _idleLabel;
-  late final TextPainter _activeLabel;
-
-  _BossTestPortalComponent({required Vector2 position})
-    : super(
-        position: position,
-        size: Vector2(128, 76),
-        anchor: Anchor.center,
-        priority: 45,
-      ) {
-    _idleLabel = TextPainter(
-      text: TextSpan(
-        text: 'TEST BOSS',
-        style: GameConstants.hudTextStyle(
-          fontSize: 11.0,
-          color: GameConstants.pixelGold,
-          fontWeight: FontWeight.w900,
-          letterSpacing: 0.6,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-
-    _activeLabel = TextPainter(
-      text: TextSpan(
-        text: '★ CHỌN 4 BOSS ★',
-        style: GameConstants.hudTextStyle(
-          fontSize: 11.0,
-          color: GameConstants.pixelGold,
-          fontWeight: FontWeight.w900,
-          letterSpacing: 0.5,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-  }
-
-  @override
-  void update(double dt) {
-    super.update(dt);
-    _time += dt;
-  }
-
-  @override
-  void render(Canvas canvas) {
-    final center = Offset(size.x / 2, size.y / 2 + 6);
-    final pulse = 1.0 + math.sin(_time * 4.8) * (isHighlighted ? 0.10 : 0.06);
-    final outerW = (isHighlighted ? 96.0 : 86.0) * pulse;
-    final outerH = (isHighlighted ? 44.0 : 38.0) * pulse;
-
-    // 1. Vòng bóng và luồng năng lượng đỏ-vàng đặc trưng khu vực Boss
-    canvas.drawOval(
-      Rect.fromCenter(
-        center: Offset(center.dx, center.dy + 4),
-        width: outerW + 10,
-        height: outerH + 8,
-      ),
-      _shadowPaint,
-    );
-
-    _outerGlowPaint.color = GameConstants.pixelDangerRed.withValues(
-      alpha: isHighlighted ? 0.36 : 0.22,
-    );
-    canvas.drawOval(
-      Rect.fromCenter(center: center, width: outerW, height: outerH),
-      _outerGlowPaint,
-    );
-
-    _innerGlowPaint.color = GameConstants.pixelGold.withValues(
-      alpha: isHighlighted ? 0.30 : 0.18,
-    );
-    canvas.drawOval(
-      Rect.fromCenter(
-        center: center,
-        width: outerW * 0.60,
-        height: outerH * 0.56,
-      ),
-      _innerGlowPaint,
-    );
-
-    // 2. Viền 2 lớp đỏ-vàng sắc nét kiểu pixel
-    _outerBorderPaint.color = isHighlighted
-        ? GameConstants.pixelGold
-        : GameConstants.pixelDangerRed;
-    canvas.drawOval(
-      Rect.fromCenter(center: center, width: outerW, height: outerH),
-      _outerBorderPaint,
-    );
-
-    _innerBorderPaint.color = GameConstants.pixelGold.withValues(
-      alpha: isHighlighted ? 0.92 : 0.65,
-    );
-    canvas.drawOval(
-      Rect.fromCenter(
-        center: center,
-        width: outerW * 0.66,
-        height: outerH * 0.62,
-      ),
-      _innerBorderPaint,
-    );
-
-    // 3. 4 tia hạt vuông đỏ/vàng xoay quanh vòng cổng Test Boss
-    for (int i = 0; i < 4; i++) {
-      final angle = -_time * 2.1 + (i * math.pi / 2);
-      final sx = center.dx + math.cos(angle) * (outerW * 0.50);
-      final sy = center.dy + math.sin(angle) * (outerH * 0.50);
-      _sparkPaint.color = i.isEven
-          ? GameConstants.pixelDangerRed
-          : GameConstants.pixelGold;
-      canvas.drawRect(
-        Rect.fromCenter(center: Offset(sx, sy), width: 5, height: 5),
-        _sparkPaint,
-      );
-    }
-
-    // 4. Biển hiệu TEST BOSS khung pixel phía trên vòng cổng
-    final tp = isHighlighted ? _activeLabel : _idleLabel;
-    final bobY = isHighlighted ? math.sin(_time * 6.0) * 2.5 : 0.0;
-    final plaqueW = tp.width + 16;
-    final plaqueH = tp.height + 9;
-    final plaqueRect = Rect.fromCenter(
-      center: Offset(center.dx, -8 + bobY),
-      width: plaqueW,
-      height: plaqueH,
-    );
-    final plaqueRRect = RRect.fromRectAndRadius(
-      plaqueRect,
-      const Radius.circular(GameConstants.hudCornerRadius),
-    );
-
-    canvas.drawRRect(plaqueRRect.shift(const Offset(2, 2)), _plaqueShadowPaint);
-    canvas.drawRRect(plaqueRRect, _plaqueBgPaint);
-    _plaqueBorderPaint.color = isHighlighted
-        ? GameConstants.pixelGold
-        : GameConstants.pixelDangerRed;
     canvas.drawRRect(plaqueRRect, _plaqueBorderPaint);
 
     tp.paint(
@@ -456,15 +282,13 @@ class _HeroSpotComponent extends PositionComponent
   late final TextPainter _normalLabel;
   late final TextPainter _highlightLabel;
 
-  _HeroSpotComponent({
-    required this.heroInfo,
-    required Vector2 position,
-  }) : super(
-         position: position,
-         size: Vector2.all(LobbyGame.lobbyCharacterSize),
-         anchor: Anchor.center,
-         priority: position.y.round(),
-       ) {
+  _HeroSpotComponent({required this.heroInfo, required Vector2 position})
+    : super(
+        position: position,
+        size: Vector2.all(LobbyGame.lobbyCharacterSize),
+        anchor: Anchor.center,
+        priority: position.y.round(),
+      ) {
     _normalLabel = TextPainter(
       text: TextSpan(
         text: heroInfo.name,
@@ -513,8 +337,7 @@ class _HeroSpotComponent extends PositionComponent
     if (_animComponent != null) {
       // Ẩn đồng đội ở bục nếu người chơi đang điều khiển chính nhân vật đó
       _animComponent!.opacity = isCurrentlyPlayed ? 0.0 : 1.0;
-      _animComponent!.position.y =
-          (size.y / 2) + math.sin(_time * 2.8) * 1.5;
+      _animComponent!.position.y = (size.y / 2) + math.sin(_time * 2.8) * 1.5;
     }
   }
 
@@ -596,19 +419,35 @@ class _HeroSpotComponent extends PositionComponent
         final rx = padW * 0.50;
         final ry = padH * 0.50;
         canvas.drawRect(
-          Rect.fromCenter(center: Offset(padCenter.dx - rx, padCenter.dy), width: 4, height: 4),
+          Rect.fromCenter(
+            center: Offset(padCenter.dx - rx, padCenter.dy),
+            width: 4,
+            height: 4,
+          ),
           _dotPaint,
         );
         canvas.drawRect(
-          Rect.fromCenter(center: Offset(padCenter.dx + rx, padCenter.dy), width: 4, height: 4),
+          Rect.fromCenter(
+            center: Offset(padCenter.dx + rx, padCenter.dy),
+            width: 4,
+            height: 4,
+          ),
           _dotPaint,
         );
         canvas.drawRect(
-          Rect.fromCenter(center: Offset(padCenter.dx, padCenter.dy - ry), width: 4, height: 4),
+          Rect.fromCenter(
+            center: Offset(padCenter.dx, padCenter.dy - ry),
+            width: 4,
+            height: 4,
+          ),
           _dotPaint,
         );
         canvas.drawRect(
-          Rect.fromCenter(center: Offset(padCenter.dx, padCenter.dy + ry), width: 4, height: 4),
+          Rect.fromCenter(
+            center: Offset(padCenter.dx, padCenter.dy + ry),
+            width: 4,
+            height: 4,
+          ),
           _dotPaint,
         );
       }
@@ -674,6 +513,8 @@ class LobbyPlayerComponent extends PositionComponent
         priority: position.y.round(),
       );
 
+  final _honorAura = HonorAuraArt();
+  double _auraTime = 0;
   @override
   FutureOr<void> onLoad() async {
     await super.onLoad();
@@ -748,6 +589,14 @@ class LobbyPlayerComponent extends PositionComponent
 
   @override
   void render(Canvas canvas) {
+    if (AdventureService.instance.honorEquipped) {
+      _honorAura.draw(
+        canvas,
+        Offset(size.x * .5, size.y * .5),
+        size.x,
+        _auraTime,
+      );
+    }
     // Bóng đổ dưới chân nhân vật
     canvas.drawOval(
       Rect.fromCenter(
@@ -773,6 +622,7 @@ class LobbyPlayerComponent extends PositionComponent
 
   @override
   void update(double dt) {
+    _auraTime += dt;
     super.update(dt);
     final speed = game.selectedClass.moveSpeed * 1.15;
     final bool isDashing = _dashTimer > 0;
@@ -840,10 +690,9 @@ class LobbyGame extends FlameGame with KeyboardEvents {
   static const double lobbyWeaponSize = 38.0;
 
   static final Vector2 portalPosition = Vector2(640.0, 222.0);
+
   /// Vị trí NPC Trung tâm Hỗ trợ Sinh viên tại quầy bên phải sảnh HUIT
   static final Vector2 shopNpcPosition = Vector2(985.0, 345.0);
-  // [TẠM THỜI] Khu vực test Boss nhanh (đặt bên phải phòng, tách xa cổng chính và 3 đồng đội)
-  static final Vector2 bossTestPortalPosition = Vector2(1070.0, 240.0);
   static final Map<PlayerClassType, Vector2> heroSpotPositions = {
     PlayerClassType.it: Vector2(465.0, 415.0),
     PlayerClassType.food: Vector2(285.0, 515.0),
@@ -853,8 +702,6 @@ class LobbyGame extends FlameGame with KeyboardEvents {
   PlayerClassInfo selectedClass;
   final VoidCallback? onPortalEntered;
   final VoidCallback? onShopNpcEntered;
-  // [TẠM THỜI] Callback mở hộp thoại chọn nhanh 4 Boss khi đi vào cổng Test Boss
-  final VoidCallback? onBossTestEntered;
 
   final ValueNotifier<LobbyInteractionTarget> nearbyInteractionNotifier =
       ValueNotifier(LobbyInteractionTarget.none);
@@ -865,12 +712,9 @@ class LobbyGame extends FlameGame with KeyboardEvents {
 
   _PortalGateComponent? _portalGate;
   _ShopNpcComponent? _shopNpc;
-  // [TẠM THỜI] Khu vực test Boss nhanh
-  _BossTestPortalComponent? _bossTestPortal;
   final List<_HeroSpotComponent> _heroSpots = [];
   final Map<PlayerClassType, _LobbyCharacterAnimations> _heroAnimCache = {};
   bool _portalLockUntilExit = false;
-  bool _bossTestLockUntilExit = false;
 
   final Set<LogicalKeyboardKey> _pressedKeys = {};
   final Vector2 _keyboardDir = Vector2.zero();
@@ -879,7 +723,6 @@ class LobbyGame extends FlameGame with KeyboardEvents {
     PlayerClassInfo? initialClass,
     this.onPortalEntered,
     this.onShopNpcEntered,
-    this.onBossTestEntered,
   }) : selectedClass = initialClass ?? PlayerClassInfo.availableClasses.first {
     selectedClassNotifier = ValueNotifier(selectedClass);
   }
@@ -915,9 +758,27 @@ class LobbyGame extends FlameGame with KeyboardEvents {
     final cell = sheet.height.toDouble();
     if (sheet.width >= sheet.height * 10) {
       return _LobbyCharacterAnimations(
-        idle: _sliceStrip(sheet, start: 0, count: 2, cell: cell, stepTime: 0.24),
-        walk: _sliceStrip(sheet, start: 2, count: 4, cell: cell, stepTime: 0.12),
-        dash: _sliceStrip(sheet, start: 6, count: 1, cell: cell, stepTime: 0.12),
+        idle: _sliceStrip(
+          sheet,
+          start: 0,
+          count: 2,
+          cell: cell,
+          stepTime: 0.24,
+        ),
+        walk: _sliceStrip(
+          sheet,
+          start: 2,
+          count: 4,
+          cell: cell,
+          stepTime: 0.12,
+        ),
+        dash: _sliceStrip(
+          sheet,
+          start: 6,
+          count: 1,
+          cell: cell,
+          stepTime: 0.12,
+        ),
       );
     }
 
@@ -980,13 +841,6 @@ class LobbyGame extends FlameGame with KeyboardEvents {
     _shopNpc = shopNpcComp;
     world.add(shopNpcComp);
 
-    // [TẠM THỜI] Khu vực test Boss nhanh trong phòng chờ
-    final bossTestComp = _BossTestPortalComponent(
-      position: bossTestPortalPosition,
-    );
-    _bossTestPortal = bossTestComp;
-    world.add(bossTestComp);
-
     for (final hero in PlayerClassInfo.availableClasses) {
       final pos = heroSpotPositions[hero.type] ?? Vector2(400, 450);
       final spot = _HeroSpotComponent(heroInfo: hero, position: pos);
@@ -1046,7 +900,7 @@ class LobbyGame extends FlameGame with KeyboardEvents {
     _player?.setMoveDirection(direction);
   }
 
-  /// Tương tác với đối tượng gần nhất (Đổi nhân vật, Vào cổng hoặc Test Boss; không đứng cạnh ai thì lướt nhẹ)
+  /// Tương tác với đối tượng gần nhất (Đổi nhân vật, Vào cổng; không đứng cạnh ai thì lướt nhẹ)
   void interactOrStep() {
     final target = nearbyInteractionNotifier.value;
     if (target.isPortal) {
@@ -1055,10 +909,6 @@ class LobbyGame extends FlameGame with KeyboardEvents {
     } else if (target.isShopNpc) {
       AudioSettingsService.instance.playUiClick();
       onShopNpcEntered?.call();
-    } else if (target.isBossTest) {
-      // [TẠM THỜI] Khu vực test Boss nhanh
-      AudioSettingsService.instance.playUiClick();
-      onBossTestEntered?.call();
     } else if (target.hero != null) {
       selectHero(target.hero!);
     } else {
@@ -1079,11 +929,6 @@ class LobbyGame extends FlameGame with KeyboardEvents {
   /// Đặt lại khóa kích hoạt cổng sau khi người chơi đóng bản đồ chọn màn
   void clearPortalTriggerCooldown() {
     _portalLockUntilExit = true;
-  }
-
-  // [TẠM THỜI] Đặt lại khóa kích hoạt cổng Test Boss sau khi đóng hộp thoại chọn Boss
-  void clearBossTestTriggerCooldown() {
-    _bossTestLockUntilExit = true;
   }
 
   @override
@@ -1116,29 +961,11 @@ class LobbyGame extends FlameGame with KeyboardEvents {
       }
     }
 
-    // [TẠM THỜI] Kiểm tra khoảng cách tới cổng Test Boss nhanh bên phải phòng
-    final distToBossTest = activePlayer.position.distanceTo(
-      bossTestPortalPosition,
-    );
-    if (distToBossTest > 68.0) {
-      _bossTestLockUntilExit = false;
-    }
-    final nearBossTest = distToBossTest <= 86.0;
-    _bossTestPortal?.isHighlighted = nearBossTest;
-
-    if (nearBossTest && !nextTarget.isPortal) {
-      nextTarget = LobbyInteractionTarget.bossTest;
-      if (distToBossTest <= 44.0 && !_bossTestLockUntilExit) {
-        _bossTestLockUntilExit = true;
-        onBossTestEntered?.call();
-      }
-    }
-
     // Kiểm tra khoảng cách tới NPC Trung tâm Hỗ trợ Sinh viên
     final distToShopNpc = activePlayer.position.distanceTo(shopNpcPosition);
     final nearShopNpc = distToShopNpc <= 92.0;
     _shopNpc?.isHighlighted = nearShopNpc;
-    if (nearShopNpc && !nextTarget.isPortal && !nextTarget.isBossTest) {
+    if (nearShopNpc && !nextTarget.isPortal) {
       nextTarget = LobbyInteractionTarget.shopNpc;
     }
 
@@ -1160,16 +987,13 @@ class LobbyGame extends FlameGame with KeyboardEvents {
 
     if (closestSpot != null) {
       closestSpot.isHighlighted = true;
-      if (!nextTarget.isPortal &&
-          !nextTarget.isBossTest &&
-          !nextTarget.isShopNpc) {
+      if (!nextTarget.isPortal && !nextTarget.isShopNpc) {
         nextTarget = LobbyInteractionTarget.hero(closestSpot.heroInfo);
       }
     }
 
     final current = nearbyInteractionNotifier.value;
     if (current.isPortal != nextTarget.isPortal ||
-        current.isBossTest != nextTarget.isBossTest ||
         current.isShopNpc != nextTarget.isShopNpc ||
         current.hero?.type != nextTarget.hero?.type) {
       nearbyInteractionNotifier.value = nextTarget;
@@ -1263,8 +1087,16 @@ class _ShopNpcComponent extends PositionComponent
       final cell = sheet.height.toDouble();
       final anim = SpriteAnimation.spriteList(
         [
-          Sprite(sheet, srcPosition: Vector2.zero(), srcSize: Vector2(cell, cell)),
-          Sprite(sheet, srcPosition: Vector2(cell, 0), srcSize: Vector2(cell, cell)),
+          Sprite(
+            sheet,
+            srcPosition: Vector2.zero(),
+            srcSize: Vector2(cell, cell),
+          ),
+          Sprite(
+            sheet,
+            srcPosition: Vector2(cell, 0),
+            srcSize: Vector2(cell, cell),
+          ),
         ],
         stepTime: 0.42,
         loop: true,

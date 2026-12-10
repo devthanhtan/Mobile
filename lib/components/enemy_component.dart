@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
+
 import 'package:flame/collisions.dart';
 import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
+
 import '../constants.dart';
+import '../models/run_features.dart';
 import '../game/huit_game.dart';
 import '../utils/pixel_sprite_cache.dart';
 
@@ -21,9 +24,17 @@ class EnemyComponent extends PositionComponent
   final int _enemyId = _nextEnemyId++;
   final NormalEnemyType type;
   final bool isElite;
+  final double difficultyScale;
+  Map<String, dynamic>? _savedState;
+  bool get isFlying => type == NormalEnemyType.email;
+  double _flightTime = 0;
   final double maxHp;
   double hp;
   final double speed;
+  double _slowTimer = 0;
+  double get movementSpeed =>
+      speed * (_slowTimer > 0 ? 0.65 : 1) * game.session.enemySpeedScale;
+  void slowFor(double seconds) => _slowTimer = math.max(_slowTimer, seconds);
   final double contactDamage;
   final int scoreValue;
 
@@ -76,7 +87,7 @@ class EnemyComponent extends PositionComponent
   EnemyComponent({
     required super.position,
     required this.type,
-    double difficultyScale = 1.0,
+    this.difficultyScale = 1.0,
     this.isElite = false,
   }) : maxHp = _baseHp(type) * difficultyScale * (isElite ? 2.4 : 1.0),
        hp = _baseHp(type) * difficultyScale * (isElite ? 2.4 : 1.0),
@@ -101,8 +112,54 @@ class EnemyComponent extends PositionComponent
     _shadowSize.setValues(size.x * 0.68, size.y * 0.22);
     _shadowPos.setValues(
       (size.x - _shadowSize.x) * 0.5,
-      size.y - _shadowSize.y * 0.85,
+      size.y - _shadowSize.y * 0.85 + (isFlying ? size.y * 0.30 : 0),
     );
+  }
+
+  Map<String, dynamic> checkpoint() => {
+    'type': type.name,
+    'elite': isElite,
+    'difficulty': difficultyScale,
+    'hp': hp,
+    'x': x,
+    'y': y,
+    'slow': _slowTimer,
+    'ranged': _rangedTimer,
+    'dashCd': _dashCooldown,
+    'windup': _dashWindupTimer,
+    'dashTime': _dashActiveTimer,
+    'dashX': _dashDirX,
+    'dashY': _dashDirY,
+    'dirX': _cachedDirX,
+    'dirY': _cachedDirY,
+    'flight': _flightTime,
+  };
+  factory EnemyComponent.fromCheckpoint(Map<String, dynamic> data) =>
+      EnemyComponent(
+        position: Vector2(data.number('x', 640), data.number('y', 640)),
+        type: NormalEnemyType.values.firstWhere(
+          (v) => v.name == data['type'],
+          orElse: () => NormalEnemyType.deadline,
+        ),
+        difficultyScale: data.number('difficulty', 1).clamp(1, 100),
+        isElite: data['elite'] == true,
+      ).._savedState = data;
+  void _restoreCheckpoint() {
+    final d = _savedState;
+    if (d == null) return;
+    hp = d.number('hp', maxHp).clamp(.01, maxHp);
+    _slowTimer = d.number('slow');
+    _rangedTimer = d.number('ranged', 2.6);
+    _dashCooldown = d.number('dashCd', 3.2);
+    _dashWindupTimer = d.number('windup');
+    _dashActiveTimer = d.number('dashTime');
+    _dashDirX = d.number('dashX');
+    _dashDirY = d.number('dashY');
+    _cachedDirX = d.number('dirX');
+    _cachedDirY = d.number('dirY');
+    _flightTime = d.number('flight');
+    _savedState = null;
+    _updateFlightPose(0);
   }
 
   static double _baseHp(NormalEnemyType type) {
@@ -168,6 +225,8 @@ class EnemyComponent extends PositionComponent
       paint: Paint()..filterQuality = FilterQuality.none,
     );
     add(_animComponent!);
+    _flightTime = _enemyId * 1.7; // Không để cả đàn nhún cùng nhịp.
+    _updateFlightPose(0);
 
     _hitbox = CircleHitbox(
       radius: (size.x * GameConstants.hitboxRatio) * 0.5,
@@ -199,6 +258,7 @@ class EnemyComponent extends PositionComponent
   void onMount() {
     super.onMount();
     game.registerEnemy(this);
+    _restoreCheckpoint();
   }
 
   @override
@@ -233,7 +293,9 @@ class EnemyComponent extends PositionComponent
       final invLen = knockbackDistance / math.sqrt(kbLenSq);
       final minBound = GameConstants.arenaPlayableMargin + size.x * 0.5;
       final maxBoundX =
-          GameConstants.arenaWidth - GameConstants.arenaPlayableMargin - size.x * 0.5;
+          GameConstants.arenaWidth -
+          GameConstants.arenaPlayableMargin -
+          size.x * 0.5;
       final maxBoundY =
           GameConstants.arenaHeight -
           GameConstants.arenaPlayableMargin -
@@ -277,7 +339,12 @@ class EnemyComponent extends PositionComponent
         speed: 130.0,
         size: 4.5,
       );
-      game.onEnemyKilledAt(position.x, position.y, scoreValue, isElite: isElite);
+      game.onEnemyKilledAt(
+        position.x,
+        position.y,
+        scoreValue,
+        isElite: isElite,
+      );
     }
   }
 
@@ -316,36 +383,52 @@ class EnemyComponent extends PositionComponent
         );
       }
     }
-  }
 
-  @override
-  void renderTree(Canvas canvas) {
-    final half = size.x * 0.7;
-    if (!game.isVisibleInCamera(position.x, position.y, half, half)) {
-      return;
-    }
-
-    super.renderTree(canvas);
-
-    // Thanh máu nhỏ phía trên: chỉ vẽ khi quái đã bị thương, bằng 2 drawRect + Paint cache
+    // Vẽ trong hệ tọa độ của quái để thanh máu đi theo đúng thân.
     if (!isVanishing && !isDead && (hp < maxHp || isElite)) {
       final ratio = (hp / maxHp).clamp(0.0, 1.0);
       final barW = size.x * 0.78;
       final left = (size.x - barW) * 0.5;
-      canvas.drawRect(Rect.fromLTWH(left, -7, barW, 4), _hpBgPaint);
+      final top =
+          -7 + (_animComponent?.position.y ?? size.y * 0.5) - size.y * 0.5;
+      canvas.drawRect(Rect.fromLTWH(left, top, barW, 4), _hpBgPaint);
       canvas.drawRect(
-        Rect.fromLTWH(left, -7, barW * ratio, 4),
+        Rect.fromLTWH(left, top, barW * ratio, 4),
         isElite ? _eliteHpFillPaint : _hpFillPaint,
       );
     }
   }
 
   @override
+  void renderTree(Canvas canvas) {
+    final half = size.x * (isFlying ? 1.1 : 0.7);
+    if (!game.isVisibleInCamera(position.x, position.y, half, half)) {
+      return;
+    }
+
+    super.renderTree(canvas);
+  }
+
+  void _updateFlightPose(double dt) {
+    if (!isFlying) return;
+    _flightTime += dt;
+    final wave = math.sin(_flightTime * 5);
+    // Thân là tâm ngắm/va chạm; bóng chiếu xuống nền để thể hiện độ cao.
+    // Thân chỉ nhún tối đa 3 px, không đổi đường đi hay tốc độ AI.
+    _animComponent?.position.y = size.y * 0.5 + wave * 3;
+    _animComponent?.angle = math.sin(_flightTime * 2.5) * 0.045;
+    _shadowSize.x = size.x * (0.60 + wave * 0.025);
+    _shadowPos.x = (size.x - _shadowSize.x) * 0.5;
+  }
+
+  @override
   void update(double dt) {
+    final oldX = position.x, oldY = position.y;
     super.update(dt);
     if (game.isGameOver || game.isVictory) {
       return;
     }
+    _slowTimer = math.max(0, _slowTimer - dt);
 
     // Chạy nốt hoạt ảnh death 4 frame rồi xóa khỏi world
     if (isDead) {
@@ -371,6 +454,8 @@ class EnemyComponent extends PositionComponent
       return;
     }
 
+    _updateFlightPose(dt);
+
     if (_hitFlashTimer > 0) {
       _hitFlashTimer -= dt;
       if (_hitFlashTimer <= 0) {
@@ -391,7 +476,8 @@ class EnemyComponent extends PositionComponent
     final isFar = distSq > GameConstants.farEnemyAiDistanceSq;
     _aiFrameCounter++;
     final shouldRefreshAi =
-        !isFar || (_aiFrameCounter % GameConstants.farEnemyAiFrameInterval == 0);
+        !isFar ||
+        (_aiFrameCounter % GameConstants.farEnemyAiFrameInterval == 0);
 
     if (shouldRefreshAi && distSq > 196.0) {
       final invDist = 1.0 / math.sqrt(distSq);
@@ -417,11 +503,11 @@ class EnemyComponent extends PositionComponent
       } else if (type == NormalEnemyType.quiz && _dashActiveTimer > 0) {
         // Lướt tốc độ cao tạo bất ngờ
         _dashActiveTimer -= dt;
-        final dashStep = speed * 3.1 * dt;
+        final dashStep = movementSpeed * 3.1 * dt;
         position.x += _dashDirX * dashStep;
         position.y += _dashDirY * dashStep;
       } else {
-        final step = speed * dt;
+        final step = movementSpeed * dt;
         position.x += _cachedDirX * step;
         position.y += _cachedDirY * step;
       }
@@ -430,7 +516,7 @@ class EnemyComponent extends PositionComponent
     if (type == NormalEnemyType.email) {
       _rangedTimer -= dt;
       if (_rangedTimer <= 0 && distSq < 480.0 * 480.0) {
-        _rangedTimer = 2.4;
+        _rangedTimer = 2.4 * game.session.rangedIntervalScale;
         game.spawnBullet(
           x: position.x,
           y: position.y,
@@ -466,6 +552,7 @@ class EnemyComponent extends PositionComponent
         );
       }
     }
+    if (!isFlying) game.arena.resolve(this, oldX, oldY, size.x * .3);
   }
 }
 

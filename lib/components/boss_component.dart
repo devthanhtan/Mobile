@@ -1,12 +1,20 @@
 import 'dart:async';
 import 'dart:math' as math;
+
 import 'package:flame/collisions.dart';
 import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
+
 import '../constants.dart';
 import '../game/huit_game.dart';
 import '../models/stage_info.dart';
+import '../models/run_features.dart';
 import '../utils/pixel_sprite_cache.dart';
+import 'combat_field_layer.dart';
+
+class _Conduit {
+  double x = 0, y = 0, hp = 0, maxHp = 70;
+}
 
 enum _BossState { intro, chase, radialTelegraph, chargeTelegraph, charging }
 
@@ -22,6 +30,8 @@ class BossComponent extends PositionComponent
     with CollisionCallbacks, HasGameReference<HuitDeadlineGame> {
   final StageInfo stage;
   final double maxHp;
+  final double strength;
+  final Map<String, dynamic>? savedState;
   double hp;
 
   SpriteAnimationComponent? _animComponent;
@@ -36,6 +46,61 @@ class BossComponent extends PositionComponent
   int _attackCycleIndex = 0;
   final Vector2 _chargeDir = Vector2(1, 0);
   bool isDead = false;
+  final _conduits = [_Conduit(), _Conduit()];
+  final _aimTarget = Vector2.zero();
+  double _exposedLeft = 0;
+  double _safeAngle = 0;
+  int _pattern = 0;
+  int get activeConduits =>
+      (_conduits[0].hp > 0 ? 1 : 0) + (_conduits[1].hp > 0 ? 1 : 0);
+  bool get isExposed =>
+      stage.mechanic == BossMechanic.labConduits &&
+      activeConduits == 0 &&
+      _state != _BossState.intro;
+  String get mechanicHint => switch (stage.mechanic) {
+    BossMechanic.examMarks => 'Né dấu chấm đỏ trước khi chúng phát nổ',
+    BossMechanic.dragonDive =>
+      _pattern == 0
+          ? 'Tránh quạt lửa trước mặt rồng'
+          : 'Né đường bổ nhào; tránh vùng lửa còn lại',
+    BossMechanic.labConduits =>
+      _state == _BossState.intro
+          ? 'Chuẩn bị phá 2 trụ bảo vệ'
+          : activeConduits > 0
+          ? 'Phá $activeConduits trụ xanh để lộ lõi'
+          : 'Lõi đã lộ: tấn công boss!',
+    BossMechanic.finalVerdict =>
+      _pattern == 0
+          ? 'Đi theo khe xanh để né vòng đạn'
+          : 'Rời vòng cảnh báo hoặc Dash qua sóng',
+  };
+  Vector2 get aimTarget {
+    if (activeConduits == 0) return position;
+    final player = game.player;
+    double nearest = double.infinity;
+    for (var i = 0; i < 2; i++) {
+      final n = _conduits[i];
+      if (n.hp <= 0) continue;
+      final dx = n.x - (player?.position.x ?? position.x),
+          dy = n.y - (player?.position.y ?? position.y);
+      if (dx * dx + dy * dy < nearest) {
+        nearest = dx * dx + dy * dy;
+        _aimTarget.setValues(n.x, n.y);
+      }
+    }
+    return _aimTarget;
+  }
+
+  static final Paint _nodeStroke = Paint()
+    ..color = GameConstants.pixelCyan
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 3;
+  static final Paint _nodeFill = Paint()..color = GameConstants.pixelInk;
+  static final Paint _safePaint = Paint()
+    ..color = GameConstants.pixelEmerald
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 7;
+  static final Paint _nodeHp = Paint()..color = GameConstants.pixelCyan;
 
   // Toàn bộ Paint tái sử dụng
   static final Paint _spritePaintTemplate = Paint()
@@ -54,22 +119,35 @@ class BossComponent extends PositionComponent
   final Vector2 _shadowPos = Vector2.zero();
   final Vector2 _shadowSize = Vector2.zero();
 
-  bool get isEnraged => hp <= maxHp * 0.55;
-  double get contactDamage => isEnraged ? 30.0 : 24.0;
+  bool get isEnraged =>
+      hp <= maxHp * (game.runMode.name == 'resit' ? .75 : .55);
+  bool get isFlying => stage.bossFlies;
+  double get contactDamage => (isEnraged ? 30.0 : 24.0) * math.sqrt(strength);
 
-  BossComponent({required super.position, required this.stage})
-    : maxHp = stage.bossMaxHp,
-      hp = stage.bossMaxHp,
-      super(
-        size: Vector2.all(GameConstants.bossSize),
-        anchor: Anchor.center,
-        priority: 12,
-      ) {
+  BossComponent({
+    required super.position,
+    required this.stage,
+    this.savedState,
+    double strength = 1,
+  }) : strength = savedState == null
+           ? strength
+           : savedState.number('maxHp', stage.bossMaxHp) / stage.bossMaxHp,
+       maxHp =
+           savedState?.number('maxHp', stage.bossMaxHp) ??
+           stage.bossMaxHp * strength,
+       hp =
+           savedState?.number('hp', stage.bossMaxHp) ??
+           stage.bossMaxHp * strength,
+       super(
+         size: Vector2.all(GameConstants.bossSize),
+         anchor: Anchor.center,
+         priority: 12,
+       ) {
     // Bóng chân Boss tỉ lệ theo bossSize (rộng ~72%, cao ~14% thân Boss)
     _shadowSize.setValues(size.x * 0.72, size.y * 0.14);
     _shadowPos.setValues(
       (size.x - _shadowSize.x) * 0.5,
-      size.y - _shadowSize.y * 0.9,
+      size.y - _shadowSize.y * 0.9 + (isFlying ? size.y * 0.22 : 0),
     );
   }
 
@@ -100,6 +178,65 @@ class BossComponent extends PositionComponent
 
     scale.setValues(0.35, 0.35);
     game.updateBossHud(hp, maxHp);
+    game.bossHintNotifier.value = mechanicHint;
+    _restoreCheckpoint();
+  }
+
+  Map<String, dynamic> checkpoint() => {
+    'hp': hp,
+    'maxHp': maxHp,
+    'x': x,
+    'y': y,
+    'state': _state.name,
+    'timer': _stateTimer,
+    'attackCd': _attackCooldown,
+    'pulse': _pulseTime,
+    'cycle': _attackCycleIndex,
+    'chargeX': _chargeDir.x,
+    'chargeY': _chargeDir.y,
+    'exposed': _exposedLeft,
+    'safeAngle': _safeAngle,
+    'pattern': _pattern,
+    'scale': scale.x,
+    'animation': _currentAnimKey.name,
+    'conduits': [
+      for (final c in _conduits)
+        {'x': c.x, 'y': c.y, 'hp': c.hp, 'maxHp': c.maxHp},
+    ],
+  };
+  void _restoreCheckpoint() {
+    final d = savedState;
+    if (d == null) return;
+    hp = d.number('hp', maxHp).clamp(.01, maxHp);
+    _state = _BossState.values.firstWhere(
+      (s) => s.name == d['state'],
+      orElse: () => _BossState.intro,
+    );
+    _stateTimer = d.number('timer', .7);
+    _attackCooldown = d.number('attackCd', 1.6);
+    _pulseTime = d.number('pulse');
+    _attackCycleIndex = d.number('cycle').toInt();
+    _chargeDir.setValues(d.number('chargeX', 1), d.number('chargeY'));
+    _exposedLeft = d.number('exposed');
+    _safeAngle = d.number('safeAngle');
+    _pattern = d.number('pattern').toInt();
+    scale.setAll(d.number('scale', 1).clamp(.35, 1));
+    final nodes = d.records('conduits');
+    for (var i = 0; i < nodes.length && i < 2; i++) {
+      final c = _conduits[i], row = nodes[i];
+      c.x = row.number('x');
+      c.y = row.number('y');
+      c.hp = row.number('hp');
+      c.maxHp = row.number('maxHp', 70);
+    }
+    final anim = _BossAnimKey.values.firstWhere(
+      (a) => a.name == d['animation'],
+      orElse: () => _BossAnimKey.idle,
+    );
+    _currentAnimKey = _BossAnimKey.death;
+    _setAnimKey(anim);
+    game.updateBossHud(hp, maxHp);
+    game.bossHintNotifier.value = mechanicHint;
   }
 
   void _setAnimKey(_BossAnimKey key) {
@@ -130,7 +267,9 @@ class BossComponent extends PositionComponent
     if (isDead || _state == _BossState.intro) {
       return;
     }
-    hp = math.max(0.0, hp - amount);
+    final effectiveDamage =
+        amount * (activeConduits > 0 ? 0.2 : (isExposed ? 1.25 : 1));
+    hp = math.max(0.0, hp - effectiveDamage);
     _hitFlashTimer = 0.08;
     game.updateBossHud(hp, maxHp);
 
@@ -145,12 +284,13 @@ class BossComponent extends PositionComponent
     game.spawnDamageNumber(
       x: position.x,
       y: position.y - 36.0,
-      amount: amount.round(),
+      amount: effectiveDamage.round(),
       color: GameConstants.pixelGold,
     );
 
     if (hp <= 0) {
       isDead = true;
+      game.bossHintNotifier.value = '';
       _setAnimKey(_BossAnimKey.death);
       game.spawnHitParticles(
         x: position.x,
@@ -170,7 +310,14 @@ class BossComponent extends PositionComponent
   void renderTree(Canvas canvas) {
     final half = size.x * 1.1;
     if (!game.isVisibleInCamera(position.x, position.y, half, half)) {
-      return;
+      bool nodeVisible = false;
+      for (var i = 0; i < 2; i++) {
+        final n = _conduits[i];
+        if (n.hp > 0 && game.isVisibleInCamera(n.x, n.y, 35, 35)) {
+          nodeVisible = true;
+        }
+      }
+      if (!nodeVisible) return;
     }
     super.renderTree(canvas);
   }
@@ -201,8 +348,32 @@ class BossComponent extends PositionComponent
       );
     }
 
+    for (var i = 0; i < 2; i++) {
+      final n = _conduits[i];
+      if (n.hp <= 0 || isDead) continue;
+      final point = Offset(
+        n.x - position.x + size.x * 0.5,
+        n.y - position.y + size.y * 0.5,
+      );
+      canvas.drawLine(center, point, _nodeStroke);
+      canvas.drawCircle(point, 22, _nodeFill);
+      canvas.drawCircle(point, 22, _nodeStroke);
+      canvas.drawRect(
+        Rect.fromLTWH(point.dx - 15, point.dy - 4, 30 * n.hp / n.maxHp, 8),
+        _nodeHp,
+      );
+    }
     if (_state == _BossState.radialTelegraph) {
-      final t = (1.0 - (_stateTimer / 0.6)).clamp(0.0, 1.0);
+      if (stage.mechanic == BossMechanic.finalVerdict && _pattern == 0) {
+        canvas.drawArc(
+          Rect.fromCircle(center: center, radius: size.x * 0.8),
+          _safeAngle - 0.48,
+          0.96,
+          false,
+          _safePaint,
+        );
+      }
+      final t = (1.0 - (_stateTimer / 0.9)).clamp(0.0, 1.0);
       canvas.drawCircle(
         center,
         size.x * (0.55 + t * 0.35),
@@ -219,12 +390,26 @@ class BossComponent extends PositionComponent
 
   @override
   void update(double dt) {
+    final oldX = position.x, oldY = position.y;
     super.update(dt);
     if (game.isGameOver || game.isVictory || isDead) {
       return;
     }
 
     _pulseTime += dt;
+    if (stage.mechanic == BossMechanic.labConduits &&
+        _state != _BossState.intro &&
+        activeConduits == 0) {
+      _exposedLeft -= dt;
+      if (_exposedLeft <= 0) _spawnConduits();
+    }
+    if (isFlying) {
+      final wave = math.sin(_pulseTime * 3.2);
+      _animComponent?.position.y = size.y * 0.5 + wave * 5;
+      _animComponent?.angle = math.sin(_pulseTime * 1.6) * 0.025;
+      _shadowSize.x = size.x * (0.65 + wave * 0.025);
+      _shadowPos.x = (size.x - _shadowSize.x) * 0.5;
+    }
 
     final isAttackingState =
         _state == _BossState.radialTelegraph ||
@@ -261,6 +446,7 @@ class BossComponent extends PositionComponent
         if (_stateTimer <= 0) {
           scale.setValues(1.0, 1.0);
           _state = _BossState.chase;
+          if (stage.mechanic == BossMechanic.labConduits) _spawnConduits();
           game.triggerScreenShake(intensity: 10.0, duration: 0.3);
         }
         return;
@@ -270,7 +456,9 @@ class BossComponent extends PositionComponent
           final invDist = 1.0 / math.sqrt(distSq);
           final dirX = dx * invDist;
           final dirY = dy * invDist;
-          final chaseSpeed = isEnraged ? 132.0 : 102.0;
+          final chaseSpeed = stage.mechanic == BossMechanic.labConduits
+              ? (activeConduits > 0 ? 0.0 : 70.0)
+              : (isEnraged ? 120.0 : 94.0);
           position.x += dirX * chaseSpeed * dt;
           position.y += dirY * chaseSpeed * dt;
 
@@ -292,9 +480,18 @@ class BossComponent extends PositionComponent
       case _BossState.radialTelegraph:
         _stateTimer -= dt;
         if (_stateTimer <= 0) {
-          _fireRadialBarrage();
+          switch (stage.mechanic) {
+            case BossMechanic.examMarks:
+              _fireExamCross();
+            case BossMechanic.dragonDive:
+              _fireAimedSpread(_chargeDir.x, _chargeDir.y);
+            case BossMechanic.labConduits:
+              _fireAimedSpread(_chargeDir.x, _chargeDir.y);
+            case BossMechanic.finalVerdict:
+              if (_pattern == 0) _fireVerdict();
+          }
           _state = _BossState.chase;
-          _attackCooldown = isEnraged ? 1.55 : 2.15;
+          _attackCooldown = (isEnraged ? 1.7 : 2.7) / math.sqrt(strength);
         }
         break;
 
@@ -303,6 +500,7 @@ class BossComponent extends PositionComponent
         if (_stateTimer <= 0) {
           _state = _BossState.charging;
           _stateTimer = 0.44;
+          game.combatFields.fire(position.x, position.y);
         }
         break;
 
@@ -312,61 +510,215 @@ class BossComponent extends PositionComponent
         position.x += _chargeDir.x * chargeSpeed * dt;
         position.y += _chargeDir.y * chargeSpeed * dt;
         if (_stateTimer <= 0) {
-          _fireRadialBarrage(bulletCountOverride: 8);
+          game.combatFields.fire(position.x, position.y);
           _state = _BossState.chase;
-          _attackCooldown = isEnraged ? 1.45 : 2.0;
+          _attackCooldown = (isEnraged ? 1.3 : 2.0) / math.sqrt(strength);
         }
         break;
     }
 
     _clampWithinArena();
+    if (!isFlying) game.arena.resolve(this, oldX, oldY, size.x * .3);
   }
 
   void _triggerNextAttack(double dx, double dy, double distSq) {
-    final pattern = _attackCycleIndex % 3;
-    _attackCycleIndex++;
-
-    if (pattern == 0) {
-      _fireAimedSpread(dx, dy);
-      _attackCooldown = isEnraged ? 1.4 : 1.9;
-    } else if (pattern == 1) {
-      _state = _BossState.radialTelegraph;
-      _stateTimer = 0.58;
-    } else {
-      if (distSq > 0.0001) {
-        final invDist = 1.0 / math.sqrt(distSq);
-        _chargeDir.setValues(dx * invDist, dy * invDist);
-      } else {
-        _chargeDir.setValues(1, 0);
-      }
-      _state = _BossState.chargeTelegraph;
-      _stateTimer = 0.62;
+    _pattern = _attackCycleIndex++ % 2;
+    if (distSq > 0.0001) {
+      final inv = 1 / math.sqrt(distSq);
+      _chargeDir.setValues(dx * inv, dy * inv);
     }
+    final p = game.player!;
+    _state = _BossState.radialTelegraph;
+    _stateTimer = 0.9;
+    switch (stage.mechanic) {
+      case BossMechanic.examMarks:
+        for (var i = -1; i <= 1; i++) {
+          game.combatFields.blast(
+            p.position.x + i * 95,
+            p.position.y + (_pattern == 0 ? 0 : i * 70),
+            radius: isEnraged ? 68 : 58,
+          );
+        }
+      case BossMechanic.dragonDive:
+        if (_pattern == 1) {
+          _state = _BossState.chargeTelegraph;
+          _stateTimer = 0.75;
+        } else {
+          _stateTimer = 0.65;
+        }
+      case BossMechanic.labConduits:
+        const margin = GameConstants.arenaPlayableMargin + 24;
+        game.combatFields.lane(
+          margin,
+          p.position.y,
+          GameConstants.arenaWidth - margin,
+          p.position.y,
+        );
+        game.combatFields.lane(
+          p.position.x,
+          margin,
+          p.position.x,
+          GameConstants.arenaHeight - margin,
+        );
+      case BossMechanic.finalVerdict:
+        _safeAngle = math.atan2(dy, dx);
+        if (_pattern == 1) game.combatFields.shockwave(position.x, position.y);
+    }
+    game.bossHintNotifier.value = mechanicHint;
   }
 
-  void _fireRadialBarrage({int? bulletCountOverride}) {
-    final count = bulletCountOverride ?? (isEnraged ? 16 : 12);
-    final step = (math.pi * 2) / count;
-    final baseOffset = isEnraged ? 0.15 : 0.0;
-    final bulletColor = isEnraged
-        ? GameConstants.hudDangerColor
-        : stage.themeColor;
-    final bulletSpeed = isEnraged ? 280.0 : 235.0;
-
-    for (int i = 0; i < count; i++) {
-      final a = step * i + baseOffset;
+  void _fireExamCross() {
+    for (var i = 0; i < 8; i++) {
+      final angle = i * math.pi / 4 + _pattern * math.pi / 8;
       game.spawnBullet(
         x: position.x,
         y: position.y,
-        dirX: math.cos(a),
-        dirY: math.sin(a),
-        damage: 16.0,
-        speed: bulletSpeed,
-        color: bulletColor,
-        maxDistance: 720.0,
+        dirX: math.cos(angle),
+        dirY: math.sin(angle),
+        damage: 14,
+        speed: isEnraged ? 255 : 215,
+        color: stage.themeColor,
+        maxDistance: 650,
         isEnemyBullet: true,
-        bulletRadius: 10.0,
+        bulletRadius: 8,
       );
+    }
+  }
+
+  void _fireVerdict() {
+    final count = isEnraged ? 22 : 18;
+    for (var i = 0; i < count; i++) {
+      final angle = i * math.pi * 2 / count + _attackCycleIndex * 0.17;
+      final difference = math
+          .atan2(math.sin(angle - _safeAngle), math.cos(angle - _safeAngle))
+          .abs();
+      if (difference < 0.48) continue;
+      game.spawnBullet(
+        x: position.x,
+        y: position.y,
+        dirX: math.cos(angle),
+        dirY: math.sin(angle),
+        damage: 18,
+        speed: isEnraged ? 265 : 225,
+        color: stage.themeColor,
+        maxDistance: 720,
+        isEnemyBullet: true,
+        bulletRadius: 9,
+      );
+    }
+  }
+
+  void _spawnConduits() {
+    const margin = GameConstants.arenaPlayableMargin + 35;
+    // Neo trụ ngoài thân boss; ở sát tường chuyển trụ còn lại sang trục dọc.
+    const offsets = [
+      (-130.0, 40.0),
+      (130.0, 40.0),
+      (0.0, -130.0),
+      (0.0, 130.0),
+    ];
+    var placed = 0;
+    for (final (dx, dy) in offsets) {
+      final x = position.x + dx, y = position.y + dy;
+      if (x < margin ||
+          x > GameConstants.arenaWidth - margin ||
+          y < margin ||
+          y > GameConstants.arenaHeight - margin) {
+        continue;
+      }
+      final n = _conduits[placed++];
+      n.x = x;
+      n.y = y;
+      n.maxHp = isEnraged ? 90 : 70;
+      n.hp = n.maxHp;
+      if (placed == 2) break;
+    }
+    game.bossHintNotifier.value = mechanicHint;
+  }
+
+  void _hitConduit(_Conduit n, double damage) {
+    n.hp = math.max(0, n.hp - damage);
+    game.spawnDamageNumber(
+      x: n.x,
+      y: n.y - 25,
+      amount: damage.round(),
+      color: GameConstants.pixelCyan,
+    );
+    if (n.hp <= 0) {
+      game.spawnHitParticles(
+        x: n.x,
+        y: n.y,
+        color: GameConstants.pixelCyan,
+        count: 5,
+      );
+      if (activeConduits == 0) {
+        _exposedLeft = 6;
+      }
+      game.bossHintNotifier.value = mechanicHint;
+    }
+  }
+
+  bool hitConduitsAlongSegment(
+    double ax,
+    double ay,
+    double bx,
+    double by,
+    double damage,
+    double padding,
+  ) {
+    if (isDead || _state == _BossState.intro) return false;
+    bool hit = false;
+    for (var i = 0; i < 2; i++) {
+      final n = _conduits[i];
+      if (n.hp > 0 &&
+          CombatFieldLayer.segmentHitsCircle(
+            ax,
+            ay,
+            bx,
+            by,
+            n.x,
+            n.y,
+            22 + padding,
+          )) {
+        _hitConduit(n, damage);
+        hit = true;
+      }
+    }
+    return hit;
+  }
+
+  bool hitConduitsInCircle(double x, double y, double radius, double damage) {
+    if (isDead || _state == _BossState.intro) return false;
+    bool hit = false;
+    for (var i = 0; i < 2; i++) {
+      final n = _conduits[i];
+      final dx = n.x - x, dy = n.y - y;
+      if (n.hp > 0 && dx * dx + dy * dy <= (radius + 22) * (radius + 22)) {
+        _hitConduit(n, damage);
+        hit = true;
+      }
+    }
+    return hit;
+  }
+
+  void hitConduitsInArc(
+    double x,
+    double y,
+    double aimX,
+    double aimY,
+    double radius,
+    double minCos,
+    double damage,
+  ) {
+    if (isDead || _state == _BossState.intro) return;
+    for (var i = 0; i < 2; i++) {
+      final n = _conduits[i];
+      final dx = n.x - x, dy = n.y - y, d = dx * dx + dy * dy;
+      if (n.hp > 0 &&
+          d <= (radius + 22) * (radius + 22) &&
+          (d < 26 * 26 || (dx * aimX + dy * aimY) / math.sqrt(d) >= minCos)) {
+        _hitConduit(n, damage);
+      }
     }
   }
 
@@ -400,7 +752,9 @@ class BossComponent extends PositionComponent
     final maxBoundX =
         GameConstants.arenaWidth - GameConstants.arenaPlayableMargin - halfSize;
     final maxBoundY =
-        GameConstants.arenaHeight - GameConstants.arenaPlayableMargin - halfSize;
+        GameConstants.arenaHeight -
+        GameConstants.arenaPlayableMargin -
+        halfSize;
     position.x = position.x.clamp(minBound, maxBoundX);
     position.y = position.y.clamp(minBound, maxBoundY);
   }

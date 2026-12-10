@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -10,14 +9,12 @@ import '../models/progression.dart';
 /// One atomic JSON record; all writes serialize and publish only after saving.
 /// No polling, timers, or disk writes inside the combat update loop.
 class ProgressionService extends ChangeNotifier {
-  ProgressionService({Random? random, this.saveRecord})
-    : _random = random ?? Random();
+  ProgressionService({this.saveRecord});
   static ProgressionService _instance = ProgressionService();
   static ProgressionService get instance => _instance;
   @visibleForTesting
   static void useForTesting(ProgressionService service) => _instance = service;
   static const storageKey = 'huit_progression_v1';
-  final Random _random;
   final Future<bool> Function(String)? saveRecord;
   SharedPreferences? _prefs;
   Future<void>? _initializing;
@@ -31,21 +28,21 @@ class ProgressionService extends ChangeNotifier {
   int get trainingPoints => _number(_data['trainingPoints']);
   bool hasTrainingPerk(TrainingPerk perk) =>
       (_data['trainingPerks'] as List? ?? []).contains(perk.name);
-  List<TrainingPerk> get ownedTrainingPerks => List.unmodifiable(
-    TrainingPerk.values.where(hasTrainingPerk),
-  );
+  List<TrainingPerk> get ownedTrainingPerks =>
+      List.unmodifiable(TrainingPerk.values.where(hasTrainingPerk));
   int level(Equipment item) =>
       _number((_data['levels'] as Map?)?[item.name]).clamp(0, 3);
-  bool equipped(Equipment item) =>
-      (_data['equipped'] as List? ?? []).contains(item.name) && level(item) > 0;
-  List<RunUpgrade> _buffs(String key) => List.unmodifiable(
-    RunUpgrade.values.where(
-      (b) => (_data[key] as List? ?? []).contains(b.name),
-    ),
-  );
-  List<RunUpgrade> get preparedBuffs => _buffs('buffs');
-  List<RunUpgrade> get draft => _buffs('draft');
-  int get buffPrice => preparedBuffs.isEmpty ? 25 : 50;
+  PlayerClassType? equipmentOwner(Equipment item) =>
+      _owner('equipmentOwners', item.name);
+  PlayerClassType? perkOwner(TrainingPerk perk) =>
+      _owner('perkOwners', perk.name);
+  PlayerClassType? _owner(String group, String name) {
+    final value = (_data[group] as Map?)?[name];
+    return PlayerClassType.values.where((h) => h.name == value).firstOrNull;
+  }
+
+  bool equipped(Equipment item, {PlayerClassType hero = PlayerClassType.it}) =>
+      level(item) > 0 && equipmentOwner(item) == hero;
   static int _number(dynamic value) =>
       value is int ? value.clamp(0, 1000000000) : 0;
 
@@ -64,6 +61,46 @@ class ProgressionService extends ChangeNotifier {
             ].every((k) => decoded[k] == null || decoded[k] is List) &&
             (decoded['runs'] == null || decoded['runs'] is Map)) {
           _data = decoded;
+          if (decoded['inventoryVersion'] != 3) {
+            final next = Map<String, dynamic>.from(decoded);
+            final stock = decoded['buffStock'];
+            final unused = decoded['inventoryVersion'] == 2 && stock is Map
+                ? RunUpgrade.values.fold<int>(
+                    0,
+                    (sum, b) => sum + _number(stock[b.name]).clamp(0, 9),
+                  )
+                : RunUpgrade.values
+                      .where(
+                        (b) =>
+                            (decoded['buffs'] as List? ?? []).contains(b.name),
+                      )
+                      .length;
+            if (decoded['inventoryVersion'] != 2) {
+              next['equipmentOwners'] = {
+                for (final name in decoded['equipped'] as List? ?? [])
+                  name: PlayerClassType.it.name,
+              };
+              next['perkOwners'] = {
+                for (final perk in ownedTrainingPerks)
+                  perk.name: PlayerClassType.it.name,
+              };
+            }
+            // Hoàn 50 xu/thẻ còn tồn; lưu cùng phiên bản để không hoàn trùng.
+            next['inventoryVersion'] = 3;
+            next['coins'] = coins + unused * 50;
+            for (final key in [
+              'equipped',
+              'buffs',
+              'buffStock',
+              'buffLoadouts',
+              'draft',
+              'draftPrice',
+            ]) {
+              next.remove(key);
+            }
+            if (!await _save(next))
+              throw StateError('Inventory migration failed');
+          }
         }
       }
     } catch (_) {
@@ -102,12 +139,18 @@ class ProgressionService extends ChangeNotifier {
     }
   }
 
-  MatchLoadout get loadout => MatchLoadout(
-    penLevel: equipped(Equipment.pen) ? level(Equipment.pen) : 0,
-    armorLevel: equipped(Equipment.armor) ? level(Equipment.armor) : 0,
-    bootsLevel: equipped(Equipment.boots) ? level(Equipment.boots) : 0,
-    buffs: preparedBuffs,
-    trainingPerks: ownedTrainingPerks,
+  MatchLoadout get loadout => loadoutFor(PlayerClassType.it);
+  MatchLoadout loadoutFor(PlayerClassType hero) => MatchLoadout(
+    penLevel: equipped(Equipment.pen, hero: hero) ? level(Equipment.pen) : 0,
+    armorLevel: equipped(Equipment.armor, hero: hero)
+        ? level(Equipment.armor)
+        : 0,
+    bootsLevel: equipped(Equipment.boots, hero: hero)
+        ? level(Equipment.boots)
+        : 0,
+    trainingPerks: ownedTrainingPerks
+        .where((p) => perkOwner(p) == hero)
+        .toList(),
   );
 
   Future<bool> buyTrainingPerk(TrainingPerk perk) => _serial(() async {
@@ -132,62 +175,49 @@ class ProgressionService extends ChangeNotifier {
     return _save({..._data, 'coins': coins - cost, 'levels': levels});
   });
 
-  Future<bool> toggleEquipment(Equipment item) => _serial(() async {
+  Future<bool> toggleEquipment(
+    Equipment item, {
+    PlayerClassType hero = PlayerClassType.it,
+  }) => _serial(() async {
     if (level(item) == 0) return false;
-    final slots = List<String>.from(_data['equipped'] as List? ?? []);
-    if (equipped(item)) {
-      slots.remove(item.name);
-    } else {
-      slots.add(item.name);
-    }
-    return _save({..._data, 'equipped': slots});
-  });
-
-  /// Closing/reopening cannot reroll a paid offer for free.
-  Future<bool> revealBuffs() => _serial(() async {
-    if (preparedBuffs.length >= 2 || coins < buffPrice) return false;
-    if (draft.isNotEmpty) return true;
-    final options =
-        RunUpgrade.values.where((b) => !preparedBuffs.contains(b)).toList()
-          ..shuffle(_random);
-    return _save({
-      ..._data,
-      'draft': options.take(3).map((b) => b.name).toList(),
-    });
-  });
-
-  Future<bool> chooseBuff(RunUpgrade buff) => _serial(() async {
-    if (preparedBuffs.length >= 2 ||
-        preparedBuffs.contains(buff) ||
-        !draft.contains(buff) ||
-        coins < buffPrice) {
+    final owner = equipmentOwner(item);
+    if (owner != null && owner != hero) {
+      lastError =
+          'Tháo ${item.title} ở nhân vật ${PlayerClassInfo.getByType(owner).name} trước.';
       return false;
     }
-    return _save({
-      ..._data,
-      'coins': coins - buffPrice,
-      'buffs': [...preparedBuffs.map((b) => b.name), buff.name],
-      'draft': <String>[],
-    });
-  });
-
-  /// Consume only when a real match loads. A retry starts without paid buffs.
-  Future<MatchLoadout> beginMatch({bool practice = false}) => _serial(() async {
-    final snapshot = loadout;
-    if (practice) {
-      return MatchLoadout(
-        penLevel: snapshot.penLevel,
-        armorLevel: snapshot.armorLevel,
-        bootsLevel: snapshot.bootsLevel,
-        trainingPerks: snapshot.trainingPerks,
-      );
+    final owners = Map<String, dynamic>.from(
+      _data['equipmentOwners'] as Map? ?? {},
+    );
+    if (owner == hero) {
+      owners.remove(item.name);
+    } else {
+      owners[item.name] = hero.name;
     }
-    if (snapshot.buffs.isEmpty) return snapshot;
-    if (!await _save({..._data, 'buffs': <String>[], 'draft': <String>[]})) {
-      throw StateError('Không lưu được buff. Hãy thử lại.');
-    }
-    return snapshot;
+    return _save({..._data, 'equipmentOwners': owners});
   });
+  Future<bool> toggleTrainingPerk(
+    TrainingPerk perk,
+    PlayerClassType hero,
+  ) => _serial(() async {
+    if (!hasTrainingPerk(perk)) return false;
+    final owner = perkOwner(perk);
+    if (owner != null && owner != hero) {
+      lastError =
+          'Vật phẩm đang ở ${PlayerClassInfo.getByType(owner).name}. Hãy tháo trước.';
+      return false;
+    }
+    final owners = Map<String, dynamic>.from(_data['perkOwners'] as Map? ?? {});
+    if (owner == hero) {
+      owners.remove(perk.name);
+    } else {
+      owners[perk.name] = hero.name;
+    }
+    return _save({..._data, 'perkOwners': owners});
+  });
+  Future<MatchLoadout> beginMatch({
+    PlayerClassType hero = PlayerClassType.it,
+  }) => _serial(() async => loadoutFor(hero));
 
   /// Cumulative checkpoints make death, back, lifecycle and dispose idempotent.
   Future<bool> bankRun(String runId, int total, {int trainingTotal = 0}) {

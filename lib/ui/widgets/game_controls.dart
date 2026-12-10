@@ -153,12 +153,14 @@ class ShootButton extends StatefulWidget {
   final ValueChanged<bool> onShootingChanged;
   final ValueChanged<Vector2?> onAimChanged;
   final double size;
+  final bool manualAim;
 
   const ShootButton({
     super.key,
     required this.onShootingChanged,
     required this.onAimChanged,
     this.size = GameConstants.hudShootButtonSize,
+    this.manualAim = true,
   });
 
   @override
@@ -173,6 +175,7 @@ class _ShootButtonState extends State<ShootButton> {
   double get _radius => widget.size / 2;
 
   void _updateAim(Offset localPosition) {
+    if (!widget.manualAim) return;
     final center = Offset(_radius, _radius);
     final delta = localPosition - center;
     final dist = delta.distance;
@@ -325,16 +328,34 @@ class _CrosshairReticlePainter extends CustomPainter {
 /// - Khi truyền [cooldownListenable], phần quạt hồi chiêu vẽ bằng CustomPainter lắng nghe
 ///   trực tiếp Listenable (0 rebuild widget), còn số giây/trạng thái chỉ rebuild khi đổi giây nguyên (1 lần/giây).
 /// - Giữ tương thích ngược với [cooldownRemaining] tĩnh cho unit/widget test.
-class DashButton extends StatefulWidget {
-  final VoidCallback onDash;
+class DashButton extends CooldownButton {
+  const DashButton({
+    super.key,
+    required VoidCallback onDash,
+    super.cooldownRemaining,
+    super.cooldownListenable,
+    super.cooldownTotal,
+    super.size = GameConstants.hudDashButtonSize,
+  }) : super(onActivate: onDash);
+  VoidCallback get onDash => onActivate;
+}
+
+class CooldownButton extends StatefulWidget {
+  final VoidCallback onActivate;
   final double cooldownRemaining;
   final ValueListenable<double>? cooldownListenable;
   final double cooldownTotal;
   final double size;
+  final IconData icon;
+  final String tooltip;
+  final bool enabled;
 
-  const DashButton({
+  const CooldownButton({
     super.key,
-    required this.onDash,
+    required this.onActivate,
+    this.icon = Icons.bolt_rounded,
+    this.tooltip = 'Lướt Dash',
+    this.enabled = true,
     this.cooldownRemaining = 0.0,
     this.cooldownListenable,
     this.cooldownTotal = GameConstants.dashCooldownSeconds,
@@ -342,17 +363,17 @@ class DashButton extends StatefulWidget {
   });
 
   @override
-  State<DashButton> createState() => _DashButtonState();
+  State<CooldownButton> createState() => _CooldownButtonState();
 }
 
-class _DashButtonState extends State<DashButton> {
+class _CooldownButtonState extends State<CooldownButton> {
   bool _isPressed = false;
   int _displayedSeconds = 0;
 
   double get _effectiveCooldown =>
       widget.cooldownListenable?.value ?? widget.cooldownRemaining;
 
-  bool get _isReady => _effectiveCooldown <= 0.01;
+  bool get _isReady => widget.enabled && _effectiveCooldown <= 0.01;
 
   @override
   void initState() {
@@ -364,7 +385,7 @@ class _DashButtonState extends State<DashButton> {
   }
 
   @override
-  void didUpdateWidget(covariant DashButton oldWidget) {
+  void didUpdateWidget(covariant CooldownButton oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.cooldownListenable != widget.cooldownListenable) {
       oldWidget.cooldownListenable?.removeListener(_onCooldownTick);
@@ -396,106 +417,109 @@ class _DashButtonState extends State<DashButton> {
   Widget build(BuildContext context) {
     final isReady = _displayedSeconds == 0 && _isReady;
 
-    return Semantics(
-      button: true,
-      label:
-          'Nút lướt Dash né đòn hồi chiêu ${widget.cooldownTotal.ceil()} giây',
-      child: Listener(
-        behavior: HitTestBehavior.opaque,
-        onPointerDown: (_) {
-          setState(() => _isPressed = true);
-          if (_isReady) {
-            widget.onDash();
-          }
-        },
-        onPointerUp: (_) {
-          if (mounted) {
-            setState(() => _isPressed = false);
-          }
-        },
-        onPointerCancel: (_) {
-          if (mounted) {
-            setState(() => _isPressed = false);
-          }
-        },
-        child: AnimatedScale(
-          scale: _isPressed && isReady ? 0.90 : 1.0,
-          duration: const Duration(milliseconds: 70),
-          child: SizedBox(
-            width: widget.size,
-            height: widget.size,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                // Nền tròn khung pixel
-                Container(
-                  width: widget.size,
-                  height: widget.size,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: isReady
-                        ? GameConstants.pixelInk.withValues(alpha: 0.76)
-                        : GameConstants.pixelShadowBlack.withValues(
-                            alpha: 0.78,
-                          ),
-                    border: Border.all(
+    return Tooltip(
+      message: widget.tooltip,
+      child: Semantics(
+        button: true,
+        label:
+            '${widget.tooltip}, hồi chiêu ${widget.cooldownTotal.ceil()} giây',
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (_) {
+            setState(() => _isPressed = true);
+            if (_isReady) {
+              widget.onActivate();
+            }
+          },
+          onPointerUp: (_) {
+            if (mounted) {
+              setState(() => _isPressed = false);
+            }
+          },
+          onPointerCancel: (_) {
+            if (mounted) {
+              setState(() => _isPressed = false);
+            }
+          },
+          child: AnimatedScale(
+            scale: _isPressed && isReady ? 0.90 : 1.0,
+            duration: const Duration(milliseconds: 70),
+            child: SizedBox(
+              width: widget.size,
+              height: widget.size,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  // Nền tròn khung pixel
+                  Container(
+                    width: widget.size,
+                    height: widget.size,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
                       color: isReady
-                          ? GameConstants.dashCyanColor
-                          : GameConstants.pixelSlate.withValues(alpha: 0.65),
-                      width: GameConstants.hudBorderWidth,
+                          ? GameConstants.pixelInk.withValues(alpha: 0.76)
+                          : GameConstants.pixelShadowBlack.withValues(
+                              alpha: 0.78,
+                            ),
+                      border: Border.all(
+                        color: isReady
+                            ? GameConstants.dashCyanColor
+                            : GameConstants.pixelSlate.withValues(alpha: 0.65),
+                        width: GameConstants.hudBorderWidth,
+                      ),
+                      boxShadow: GameConstants.hudPixelShadow,
                     ),
-                    boxShadow: GameConstants.hudPixelShadow,
                   ),
-                ),
-                // Biểu tượng tia sét cyan giống Soul Knight
-                Icon(
-                  Icons.bolt_rounded,
-                  size: widget.size * 0.60,
-                  color: isReady
-                      ? GameConstants.dashCyanColor
-                      : GameConstants.pixelSlate.withValues(alpha: 0.45),
-                ),
-                // Lớp phủ quạt đếm ngược vẽ trực tiếp bằng CustomPainter (không rebuild widget)
-                if (!isReady)
-                  Positioned.fill(
-                    child: ClipOval(
-                      child: CustomPaint(
-                        painter: _CooldownSweepPainter(
-                          cooldownListenable: widget.cooldownListenable,
-                          fallbackRemaining: widget.cooldownRemaining,
-                          cooldownTotal: widget.cooldownTotal,
+                  // Biểu tượng tia sét cyan giống Soul Knight
+                  Icon(
+                    widget.icon,
+                    size: widget.size * 0.60,
+                    color: isReady
+                        ? GameConstants.dashCyanColor
+                        : GameConstants.pixelSlate.withValues(alpha: 0.45),
+                  ),
+                  // Lớp phủ quạt đếm ngược vẽ trực tiếp bằng CustomPainter (không rebuild widget)
+                  if (!isReady)
+                    Positioned.fill(
+                      child: ClipOval(
+                        child: CustomPaint(
+                          painter: _CooldownSweepPainter(
+                            cooldownListenable: widget.cooldownListenable,
+                            fallbackRemaining: widget.cooldownRemaining,
+                            cooldownTotal: widget.cooldownTotal,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                // Số giây đếm ngược rõ nét (chỉ cập nhật 1 lần/giây)
-                if (!isReady)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: GameConstants.pixelInk.withValues(alpha: 0.85),
-                      borderRadius: BorderRadius.circular(
-                        GameConstants.hudBarCornerRadius,
+                  // Số giây đếm ngược rõ nét (chỉ cập nhật 1 lần/giây)
+                  if (!isReady)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 2,
                       ),
-                      border: Border.all(
-                        color: GameConstants.cardBorderColor,
-                        width: 1.2,
+                      decoration: BoxDecoration(
+                        color: GameConstants.pixelInk.withValues(alpha: 0.85),
+                        borderRadius: BorderRadius.circular(
+                          GameConstants.hudBarCornerRadius,
+                        ),
+                        border: Border.all(
+                          color: GameConstants.cardBorderColor,
+                          width: 1.2,
+                        ),
+                      ),
+                      child: Text(
+                        _displayedSeconds > 0 ? '$_displayedSeconds' : 'CX',
+                        style: GameConstants.hudTextStyle(
+                          fontSize: 17,
+                          color: GameConstants.hudTextPrimaryColor,
+                          fontWeight: FontWeight.w900,
+                          tabularNumbers: true,
+                        ),
                       ),
                     ),
-                    child: Text(
-                      '$_displayedSeconds',
-                      style: GameConstants.hudTextStyle(
-                        fontSize: 17,
-                        color: GameConstants.hudTextPrimaryColor,
-                        fontWeight: FontWeight.w900,
-                        tabularNumbers: true,
-                      ),
-                    ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

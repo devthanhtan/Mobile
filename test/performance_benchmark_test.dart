@@ -6,12 +6,15 @@ import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:huit_deadline/components/enemy_component.dart';
+import 'package:huit_deadline/components/item_component.dart';
 import 'package:huit_deadline/game/huit_game.dart';
 import 'package:huit_deadline/models/player_class.dart';
 import 'package:huit_deadline/models/stage_info.dart';
 import 'package:huit_deadline/models/weapon_config.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:huit_deadline/services/progression_service.dart';
+import 'package:huit_deadline/services/control_settings_service.dart';
+import 'package:huit_deadline/services/adventure_service.dart';
 
 /// Benchmark đo hiệu năng vòng lặp game với 32 quái + bắn đạn liên tục + Dash cooldown
 void main() {
@@ -19,6 +22,10 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     ProgressionService.useForTesting(ProgressionService());
     await ProgressionService.instance.init();
+    ControlSettingsService.useForTesting(ControlSettingsService());
+    await ControlSettingsService.instance.init();
+    AdventureService.useForTesting(AdventureService());
+    await AdventureService.instance.init();
   });
   testWidgets(
     'Performance benchmark: 32 enemies + continuous bullets + HUD notifier pressure',
@@ -305,7 +312,10 @@ void main() {
       expect(game.spriteCache.bossAnimations!.phase2.frames.length, equals(2));
       expect(game.spriteCache.bossAnimations!.death.frames.length, equals(3));
       expect(game.spriteCache.bossAnimations!.hit.frames.length, equals(1));
-      expect(game.spriteCache.itemAnimations.length, equals(4));
+      expect(
+        game.spriteCache.itemAnimations.keys,
+        containsAll(DropItemType.values),
+      );
       expect(
         game.spriteCache.itemAnimations.values.first.frames.length,
         equals(2),

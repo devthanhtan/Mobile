@@ -8,6 +8,8 @@ import 'package:huit_deadline/constants.dart';
 import 'package:huit_deadline/main.dart';
 import 'package:huit_deadline/services/audio_settings_service.dart';
 import 'package:huit_deadline/services/progression_service.dart';
+import 'package:huit_deadline/services/control_settings_service.dart';
+import 'package:huit_deadline/services/adventure_service.dart';
 import 'package:huit_deadline/ui/splash_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -20,7 +22,7 @@ class ControlledStartupAssets extends CachingAssetBundle {
 
   @override
   Future<ByteData> load(String key) async {
-    if (key == 'assets/images/maps/arena_exam_hall.png') {
+    if (key == GameConstants.lobbyBgAsset) {
       if (!reached.isCompleted) reached.complete();
       await release.future;
       if (failOnce) {
@@ -40,7 +42,9 @@ Future<void> waitForStartup(WidgetTester tester, bool Function() ready) async {
     await tester.pump(const Duration(milliseconds: 16));
     if (ready()) return;
   }
-  fail('Startup did not reach expected UI state');
+  fail(
+    'Startup did not reach expected UI state: ${tester.widgetList<Text>(find.byType(Text)).map((w) => w.data).toList()}',
+  );
 }
 
 void main() {
@@ -54,6 +58,10 @@ void main() {
     });
     ProgressionService.useForTesting(ProgressionService());
     await ProgressionService.instance.init();
+    ControlSettingsService.useForTesting(ControlSettingsService());
+    await ControlSettingsService.instance.init();
+    AdventureService.useForTesting(AdventureService());
+    await AdventureService.instance.init();
   });
 
   for (final size in [

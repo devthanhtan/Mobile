@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+
 import '../../constants.dart';
 import '../../models/player_class.dart';
 import '../../models/stage_info.dart';
+import '../../models/run_features.dart';
 import '../../services/audio_settings_service.dart';
 import '../../services/stage_progress_service.dart';
 
@@ -9,23 +11,27 @@ import '../../services/stage_progress_service.dart';
 class StageMapDialog extends StatefulWidget {
   final PlayerClassInfo selectedClass;
   final StageInfo initialStage;
+  final RunMode mode;
 
   const StageMapDialog({
     super.key,
     required this.selectedClass,
     required this.initialStage,
+    this.mode = RunMode.standard,
   });
 
   static Future<StageInfo?> show(
     BuildContext context, {
     required PlayerClassInfo selectedClass,
     required StageInfo initialStage,
+    RunMode mode = RunMode.standard,
   }) {
     return showDialog<StageInfo>(
       context: context,
       builder: (_) => StageMapDialog(
         selectedClass: selectedClass,
         initialStage: initialStage,
+        mode: mode,
       ),
     );
   }
@@ -54,9 +60,7 @@ class _StageMapDialogState extends State<StageMapDialog> {
     return ListenableBuilder(
       listenable: _progress,
       builder: (context, _) {
-        final selectedIdx = stages.indexWhere(
-          (s) => s.id == _selectedStage.id,
-        );
+        final selectedIdx = stages.indexWhere((s) => s.id == _selectedStage.id);
         final isSelectedUnlocked = _progress.isStageUnlockedByIndex(
           selectedIdx,
         );
@@ -93,12 +97,14 @@ class _StageMapDialogState extends State<StageMapDialog> {
                         size: 20,
                       ),
                       const SizedBox(width: 8),
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          'BẢN ĐỒ CHỌN MÀN CHIẾN ĐẤU',
+                          widget.mode == RunMode.standard
+                              ? 'BẢN ĐỒ CHỌN MÀN CHIẾN ĐẤU'
+                              : 'THỬ THÁCH • ${widget.mode.title}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
+                          style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.w900,
                             fontSize: 15,
@@ -379,7 +385,7 @@ class _StageMapDialogState extends State<StageMapDialog> {
                               ),
                               Text(
                                 isSelectedUnlocked
-                                    ? 'Sinh tồn 05:00 • Boss: ${_selectedStage.bossName}'
+                                    ? 'Sinh tồn ${widget.mode == RunMode.resit ? '01:30' : '02:00'} • Boss: ${_selectedStage.bossName}'
                                     : 'Cần hoàn thành Màn $prevStageCode để mở khóa!',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,

@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:math' as math;
+
 import 'package:flame/collisions.dart';
 import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
+
 import '../constants.dart';
 import '../game/huit_game.dart';
 import '../models/weapon_config.dart';
+import '../models/run_features.dart';
 import 'enemy_component.dart';
 
 /// Đạn bắn tái sử dụng qua Object Pool hỗ trợ hoạt ảnh và cơ chế riêng cho từng vũ khí:
@@ -25,6 +28,8 @@ class BulletComponent extends PositionComponent
   bool isEnemyBullet;
   BulletVisualStyle visualStyle;
   int remainingBounces;
+  int remainingPierces;
+  bool slowOnHit, seekOnBounce;
   double healOnHit;
   bool bubbleOnHit;
   double knockback;
@@ -34,6 +39,16 @@ class BulletComponent extends PositionComponent
   bool _hasHit = false;
   bool inPool = false;
   EnemyComponent? _lastHitEnemy;
+  bool _hasLaunchSegment = false;
+  double _launchX = 0;
+  double _launchY = 0;
+
+  /// Đạn hiện ở đầu nòng nhưng lần quét đầu vẫn bắt được quái đang áp sát thân.
+  void startCollisionAt(double x, double y) {
+    _launchX = x;
+    _launchY = y;
+    _hasLaunchSegment = true;
+  }
 
   CircleHitbox? _hitbox;
 
@@ -58,6 +73,9 @@ class BulletComponent extends PositionComponent
     double bulletRadius = 8.0,
     this.visualStyle = BulletVisualStyle.standard,
     this.remainingBounces = 0,
+    this.remainingPierces = 0,
+    this.slowOnHit = false,
+    this.seekOnBounce = false,
     this.healOnHit = 0.0,
     this.bubbleOnHit = false,
     this.knockback = 7.0,
@@ -105,6 +123,9 @@ class BulletComponent extends PositionComponent
     double bulletRadius = 8.0,
     BulletVisualStyle visualStyle = BulletVisualStyle.standard,
     int remainingBounces = 0,
+    int remainingPierces = 0,
+    bool slowOnHit = false,
+    bool seekOnBounce = false,
     double healOnHit = 0.0,
     bool bubbleOnHit = false,
     double knockback = 7.0,
@@ -125,6 +146,9 @@ class BulletComponent extends PositionComponent
     this.isEnemyBullet = isEnemyBullet;
     this.visualStyle = visualStyle;
     this.remainingBounces = remainingBounces;
+    this.remainingPierces = remainingPierces;
+    this.slowOnHit = slowOnHit;
+    this.seekOnBounce = seekOnBounce;
     this.healOnHit = healOnHit;
     this.bubbleOnHit = bubbleOnHit;
     this.knockback = knockback;
@@ -142,8 +166,53 @@ class BulletComponent extends PositionComponent
     _animTime = 0;
     _hasHit = false;
     _lastHitEnemy = null;
+    _hasLaunchSegment = false;
     inPool = false;
     _syncPaints();
+  }
+
+  Map<String, dynamic>? checkpoint(List<EnemyComponent> enemies) =>
+      _hasHit || inPool
+      ? null
+      : {
+          'x': x,
+          'y': y,
+          'dx': direction.x,
+          'dy': direction.y,
+          'damage': damage,
+          'speed': speed,
+          'color': color.toARGB32(),
+          'secondary': secondaryColor.toARGB32(),
+          'range': maxDistance,
+          'enemy': isEnemyBullet,
+          'radius': size.x * .5,
+          'style': visualStyle.name,
+          'bounces': remainingBounces,
+          'pierces': remainingPierces,
+          'slow': slowOnHit,
+          'seek': seekOnBounce,
+          'heal': healOnHit,
+          'bubble': bubbleOnHit,
+          'knockback': knockback,
+          'traveled': _traveledDistance,
+          'anim': _animTime,
+          'lastEnemy': _lastHitEnemy == null
+              ? -1
+              : enemies.indexOf(_lastHitEnemy!),
+          'launch': _hasLaunchSegment,
+          'launchX': _launchX,
+          'launchY': _launchY,
+        };
+  void restoreCheckpoint(Map<String, dynamic> d, List<EnemyComponent> enemies) {
+    _traveledDistance = d.number('traveled');
+    _animTime = d.number('anim');
+    final index = d.number('lastEnemy', -1).toInt();
+    _lastHitEnemy = index >= 0 && index < enemies.length
+        ? enemies[index]
+        : null;
+    _hasLaunchSegment = d['launch'] == true;
+    _launchX = d.number('launchX');
+    _launchY = d.number('launchY');
   }
 
   void consume() {
@@ -161,8 +230,9 @@ class BulletComponent extends PositionComponent
     required double hitY,
     EnemyComponent? hitEnemy,
   }) {
+    if (slowOnHit && hitEnemy != null) hitEnemy.slowFor(1);
     if (healOnHit > 0) {
-      game.player?.heal(healOnHit);
+      game.player?.healFromProjectile(healOnHit);
     }
     if (bubbleOnHit) {
       game.spawnHitParticles(
@@ -177,9 +247,16 @@ class BulletComponent extends PositionComponent
       );
     }
 
+    if (remainingPierces > 0 && hitEnemy != null) {
+      remainingPierces--;
+      position.setValues(hitX, hitY);
+      _lastHitEnemy = hitEnemy;
+      healOnHit = 0;
+      return;
+    }
     // USB phi tiêu: nếu còn lượt nảy và vừa trúng quái, nảy sang hướng khác và gây sát thương tiếp
     if (remainingBounces > 0 && hitEnemy != null) {
-      remainingBounces--;
+      _attenuateBounce();
       _lastHitEnemy = hitEnemy;
       final nx = position.x - hitEnemy.position.x;
       final ny = position.y - hitEnemy.position.y;
@@ -197,6 +274,33 @@ class BulletComponent extends PositionComponent
       } else {
         direction.setValues(-direction.x, -direction.y);
       }
+      if (seekOnBounce) {
+        EnemyComponent? nearest;
+        var best = 240.0 * 240;
+        for (final e in game.enemies) {
+          if (e == hitEnemy || e.isDead || e.isVanishing || !e.isMounted) {
+            continue;
+          }
+          final dx = e.position.x - position.x, dy = e.position.y - position.y;
+          final dist = dx * dx + dy * dy;
+          if (dist < best &&
+              !game.arena.blocksShot(
+                position.x,
+                position.y,
+                e.position.x,
+                e.position.y,
+              )) {
+            nearest = e;
+            best = dist;
+          }
+        }
+        if (nearest != null && best > .0001) {
+          direction.setValues(
+            (nearest.position.x - position.x) / math.sqrt(best),
+            (nearest.position.y - position.y) / math.sqrt(best),
+          );
+        }
+      }
       game.spawnHitParticles(
         x: hitX,
         y: hitY,
@@ -209,6 +313,12 @@ class BulletComponent extends PositionComponent
     }
 
     consume();
+  }
+
+  void _attenuateBounce() {
+    remainingBounces--;
+    damage *= GameConstants.ricochetDamageRetention;
+    healOnHit = 0;
   }
 
   @override
@@ -382,7 +492,7 @@ class BulletComponent extends PositionComponent
       }
 
       if (bouncedWall) {
-        remainingBounces--;
+        _attenuateBounce();
         _lastHitEnemy = null;
         game.spawnHitParticles(
           x: nextX,
@@ -398,9 +508,22 @@ class BulletComponent extends PositionComponent
     position.setValues(nextX, nextY);
     _traveledDistance += stepDist;
 
-    // Đạn người chơi: 1 lần quét đoạn thẳng (swept check) duy nhất trên danh sách enemies + boss đã cache
+    final hitStartX = _hasLaunchSegment ? _launchX : prevX;
+    final hitStartY = _hasLaunchSegment ? _launchY : prevY;
+    _hasLaunchSegment = false;
+    if (game.arena.blocksShot(
+      hitStartX,
+      hitStartY,
+      nextX,
+      nextY,
+      size.x * .25,
+    )) {
+      consume();
+      return;
+    }
+    // Vẫn chỉ một lần quét/frame, kể cả đoạn từ thân ra đầu nòng ở phát đầu.
     if (!isEnemyBullet &&
-        _checkSweptPlayerHit(prevX, prevY, nextX, nextY)) {
+        _checkSweptPlayerHit(hitStartX, hitStartY, nextX, nextY)) {
       return;
     }
 
@@ -452,6 +575,10 @@ class BulletComponent extends PositionComponent
 
     final boss = game.boss;
     if (boss != null && boss.isMounted && !boss.isDead) {
+      if (boss.hitConduitsAlongSegment(ax, ay, bx, by, damage, bulletRadius)) {
+        consume();
+        return true;
+      }
       final bossRadius =
           (boss.size.x * GameConstants.bossHitboxRatio) * 0.5 + bulletRadius;
       if (_segmentHitsCircle(

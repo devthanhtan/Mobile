@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
+
 import 'package:flame/collisions.dart';
 import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
+
 import '../constants.dart';
+import '../models/run_features.dart';
 import '../game/huit_game.dart';
 
 /// Phân loại vật phẩm rơi từ quái và Balo Boss
@@ -41,18 +44,17 @@ class ItemComponent extends PositionComponent
       ..color = GameConstants.pixelCyan.withValues(alpha: 0.32),
   };
 
-  ItemComponent({
-    required super.position,
-    required this.type,
-  }) : super(
-         size: Vector2.all(GameConstants.itemSize),
-         anchor: Anchor.center,
-         priority: 6,
-       );
+  ItemComponent({required super.position, required this.type})
+    : super(
+        size: Vector2.all(GameConstants.itemSize),
+        anchor: Anchor.center,
+        priority: 6,
+      );
 
   @override
   FutureOr<void> onLoad() async {
     await super.onLoad();
+    game.arena.resolve(this, position.x, position.y, 12);
 
     var anim = game.spriteCache.itemAnimations[type];
     if (anim == null) {
@@ -84,6 +86,15 @@ class ItemComponent extends PositionComponent
     game.registerItem(this);
   }
 
+  Map<String, dynamic> checkpoint() => {
+    'type': type.name,
+    'x': x,
+    'y': y,
+    'age': _age,
+  };
+  void restoreCheckpoint(Map<String, dynamic> data) =>
+      _age = data.number('age').clamp(0, _maxLifetime);
+
   @override
   void onRemove() {
     game.unregisterItem(this);
@@ -110,11 +121,7 @@ class ItemComponent extends PositionComponent
   @override
   void render(Canvas canvas) {
     final half = size.x * 0.5;
-    canvas.drawCircle(
-      Offset(half, half),
-      size.x * 0.56,
-      _auraPaints[type]!,
-    );
+    canvas.drawCircle(Offset(half, half), size.x * 0.56, _auraPaints[type]!);
   }
 
   @override

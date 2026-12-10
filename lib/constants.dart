@@ -105,7 +105,8 @@ class GameConstants {
       'assets/images/ui/cutscene_intro_1.png';
   static const String cutsceneIntro2Asset =
       'assets/images/ui/cutscene_intro_2.png';
-  static const String cutsceneOutroAsset = 'assets/images/ui/cutscene_outro.png';
+  static const String cutsceneOutroAsset =
+      'assets/images/ui/cutscene_outro.png';
   static const String portalGateSheetPath = 'ui/portal_gate_sheet.png';
 
   // --- Audio Filenames (relative to assets/audio/) ---
@@ -113,6 +114,10 @@ class GameConstants {
   static const String sfxShootAudio = 'sfx_shoot.wav';
   static const String sfxDashAudio = 'sfx_dash.wav';
   static const String sfxUiAudio = 'sfx_ui.wav';
+  static const String sfxLaserAudio = 'sfx_laser.wav';
+  static const String sfxUsbAudio = 'sfx_usb.wav';
+  static const String sfxBobaAudio = 'sfx_boba.wav';
+  static const String sfxMeleeAudio = 'sfx_melee.wav';
 
   // --- Asset Paths Relative to assets/images/ (for Flame Images) ---
   // Player & NPC
@@ -232,6 +237,10 @@ class GameConstants {
 
   // --- HUD Touch Targets & Control Sizes (chuẩn mobile >= 48dp) ---
   static const double hudMinTouchTarget = 48.0;
+  static const double ricochetDamageRetention = .7;
+  static const double maxLifestealPerHit = 2;
+  static const double lifestealInterval = .5;
+
   static const double hudButtonGap = 10.0;
   static const double hudTopPaddingH = 14.0;
   static const double hudTopPaddingV = 8.0;
