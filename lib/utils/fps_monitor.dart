@@ -128,10 +128,12 @@ class _FpsOverlayWidgetState extends State<FpsOverlayWidget>
   final _window = FrameTimingWindow();
   int _lastPublishMs = 0;
 
+  bool get _active => widget.game.isSandbox;
+
   @override
   void initState() {
     super.initState();
-    if (FpsOverlayWidget.isEnabled) {
+    if (_active) {
       SchedulerBinding.instance.addTimingsCallback(_onFrameTimings);
       WidgetsBinding.instance.addObserver(this);
     }
@@ -174,7 +176,7 @@ class _FpsOverlayWidgetState extends State<FpsOverlayWidget>
 
   @override
   void dispose() {
-    if (FpsOverlayWidget.isEnabled) {
+    if (_active) {
       SchedulerBinding.instance.removeTimingsCallback(_onFrameTimings);
       WidgetsBinding.instance.removeObserver(this);
     }
@@ -184,7 +186,7 @@ class _FpsOverlayWidgetState extends State<FpsOverlayWidget>
 
   @override
   Widget build(BuildContext context) {
-    if (!FpsOverlayWidget.isEnabled) {
+    if (!_active) {
       return const SizedBox.shrink();
     }
 

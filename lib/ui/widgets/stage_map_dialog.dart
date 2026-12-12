@@ -61,9 +61,9 @@ class _StageMapDialogState extends State<StageMapDialog> {
       listenable: _progress,
       builder: (context, _) {
         final selectedIdx = stages.indexWhere((s) => s.id == _selectedStage.id);
-        final isSelectedUnlocked = _progress.isStageUnlockedByIndex(
-          selectedIdx,
-        );
+        final isSandbox = widget.mode == RunMode.sandbox;
+        final isSelectedUnlocked =
+            isSandbox || _progress.isStageUnlockedByIndex(selectedIdx);
         final prevStageCode = selectedIdx > 0
             ? stages[selectedIdx - 1].stageCode
             : '1-1';
@@ -143,9 +143,9 @@ class _StageMapDialogState extends State<StageMapDialog> {
                         final stageIdx = idx ~/ 2;
                         final stage = stages[stageIdx];
                         final isSelected = stage.id == _selectedStage.id;
-                        final isUnlocked = _progress.isStageUnlockedByIndex(
-                          stageIdx,
-                        );
+                        final isUnlocked =
+                            isSandbox ||
+                            _progress.isStageUnlockedByIndex(stageIdx);
                         final isCompleted = _progress.isStageCompleted(stage);
 
                         return Expanded(
@@ -385,7 +385,9 @@ class _StageMapDialogState extends State<StageMapDialog> {
                               ),
                               Text(
                                 isSelectedUnlocked
-                                    ? 'Sinh tồn ${widget.mode == RunMode.resit ? '01:30' : '02:00'} • Boss: ${_selectedStage.bossName}'
+                                    ? (isSandbox
+                                          ? 'Chế độ Test Buff • Tự chọn mọi buff & gọi Boss: ${_selectedStage.bossName}'
+                                          : 'Sinh tồn ${widget.mode == RunMode.resit ? '01:30' : '02:00'} • Boss: ${_selectedStage.bossName}')
                                     : 'Cần hoàn thành Màn $prevStageCode để mở khóa!',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,

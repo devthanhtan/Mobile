@@ -32,7 +32,7 @@ class HuitDeadlineApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Sinh Viên HUIT Đánh Quái Deadline',
+      title: 'HUIT - Deadline Dungeon',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,
@@ -46,6 +46,12 @@ class HuitDeadlineApp extends StatelessWidget {
         ),
         useMaterial3: true,
         fontFamily: GameConstants.pixelFontFamily,
+        textTheme: Typography.material2021().englishLike
+            .merge(Typography.material2021().white)
+            .apply(
+              fontFamily: GameConstants.pixelFontFamily,
+              fontSizeDelta: 1.0,
+            ),
       ),
       home: const SplashScreen(showLoading: true),
       routes: {'/start': (_) => const SplashScreen()},

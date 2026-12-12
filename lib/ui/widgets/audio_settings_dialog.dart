@@ -6,39 +6,32 @@ import 'package:flutter/services.dart';
 
 import '../../constants.dart';
 import '../../services/audio_settings_service.dart';
-import '../../services/control_settings_service.dart';
 import 'control_settings_dialog.dart';
 import 'game_help_dialog.dart';
 import 'navigation_dialog.dart';
 
-enum SettingsAction { home, exit, lobby }
+enum SettingsAction { exit, lobby }
 
 class AudioSettingsDialog extends StatefulWidget {
   const AudioSettingsDialog({
     super.key,
-    this.showReturnToStart = true,
     this.showReturnToLobby = false,
   });
-  final bool showReturnToStart, showReturnToLobby;
+  final bool showReturnToLobby;
   static Future<SettingsAction?> show(
     BuildContext context, {
-    bool showReturnToStart = true,
     bool showReturnToLobby = false,
     Future<bool> Function()? beforeNavigation,
   }) async {
-    final navigator = Navigator.of(context, rootNavigator: true);
     final action = await showDialog<SettingsAction>(
       context: context,
       builder: (_) => AudioSettingsDialog(
-        showReturnToStart: showReturnToStart,
         showReturnToLobby: showReturnToLobby,
       ),
     );
     if (action == null) return null;
     if (beforeNavigation != null && !await beforeNavigation()) return null;
-    if (action == SettingsAction.home && navigator.mounted) {
-      navigator.pushNamedAndRemoveUntil('/start', (_) => false);
-    } else if (action == SettingsAction.exit) {
+    if (action == SettingsAction.exit) {
       await AudioSettingsService.instance.suspendForExit();
       await SystemNavigator.pop();
     }
@@ -54,12 +47,11 @@ class _AudioSettingsDialogState extends State<AudioSettingsDialog> {
   Future<void> leave(SettingsAction action) async {
     final destination = action.name;
     final title = switch (action) {
-      SettingsAction.home => 'Về màn hình chính?',
       SettingsAction.exit => 'Thoát game?',
       SettingsAction.lobby => 'Về sảnh chờ?',
     };
     final note = widget.showReturnToLobby
-        ? ' Trận đang chơi sẽ được lưu để tiếp tục sau.'
+        ? ' Thoát trận sẽ coi như bỏ cuộc.'
         : '';
     final ok = await confirmGameNavigation(
       context,
@@ -67,12 +59,10 @@ class _AudioSettingsDialogState extends State<AudioSettingsDialog> {
       title: title,
       message:
           'Bạn có muốn ${switch (action) {
-            SettingsAction.home => 'về màn hình chờ có nút Chơi',
             SettingsAction.exit => 'thoát game',
             SettingsAction.lobby => 'về sảnh chờ',
           }} không?$note',
       confirmLabel: switch (action) {
-        SettingsAction.home => 'Về màn hình chính',
         SettingsAction.exit => 'Thoát game',
         SettingsAction.lobby => 'Về sảnh chờ',
       },
@@ -86,8 +76,6 @@ class _AudioSettingsDialogState extends State<AudioSettingsDialog> {
     children: [
       if (widget.showReturnToLobby)
         nav('Về sảnh chờ', Icons.meeting_room_rounded, SettingsAction.lobby),
-      if (widget.showReturnToStart)
-        nav('Màn hình chính', Icons.home_rounded, SettingsAction.home),
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
         nav('Thoát game', Icons.exit_to_app_rounded, SettingsAction.exit),
     ],
@@ -145,55 +133,36 @@ class _AudioSettingsDialogState extends State<AudioSettingsDialog> {
         : Row(children: children.map((w) => Expanded(child: w)).toList());
   }
 
-  Widget controls() => ListenableBuilder(
-    listenable: ControlSettingsService.instance,
-    builder: (context, _) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SwitchListTile.adaptive(
-          key: const Key('settings_auto_aim_switch'),
-          contentPadding: EdgeInsets.zero,
-          activeThumbColor: GameConstants.pixelCyan,
-          title: const Text(
-            'Ngắm tự động',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-          ),
-          subtitle: const Text(
-            'Tắt để kéo nút Bắn và tự chọn hướng.',
-            style: TextStyle(fontSize: 12, color: Colors.white60),
-          ),
-          value: ControlSettingsService.instance.autoAimEnabled,
-          onChanged: ControlSettingsService.instance.setAutoAim,
+  Widget controls() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      FilledButton.icon(
+        key: const Key('open_control_editor'),
+        style: FilledButton.styleFrom(
+          backgroundColor: GameConstants.pixelGold,
+          foregroundColor: GameConstants.pixelInk,
         ),
-        const SizedBox(height: 10),
-        FilledButton.icon(
-          key: const Key('open_control_editor'),
-          style: FilledButton.styleFrom(
-            backgroundColor: GameConstants.pixelGold,
-            foregroundColor: GameConstants.pixelInk,
-          ),
-          onPressed: () => ControlSettingsDialog.show(context),
-          icon: const Icon(Icons.open_with_rounded),
-          label: const Text('Sắp xếp nút chơi'),
+        onPressed: () => ControlSettingsDialog.show(context),
+        icon: const Icon(Icons.open_with_rounded),
+        label: const Text('Sắp xếp nút chơi'),
+      ),
+      const Padding(
+        padding: EdgeInsets.symmetric(vertical: 12),
+        child: Text(
+          'Kéo vị trí, đổi kích thước và đặt chồng nút theo cách bạn quen tay.',
+          style: TextStyle(fontSize: 12, color: Colors.white60),
         ),
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 12),
-          child: Text(
-            'Kéo vị trí, đổi kích thước và đặt chồng nút theo cách bạn quen tay.',
-            style: TextStyle(fontSize: 12, color: Colors.white60),
-          ),
+      ),
+      OutlinedButton.icon(
+        key: const Key('settings_help_button'),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: GameConstants.pixelCyan,
         ),
-        OutlinedButton.icon(
-          key: const Key('settings_help_button'),
-          style: OutlinedButton.styleFrom(
-            foregroundColor: GameConstants.pixelCyan,
-          ),
-          onPressed: () => GameHelpDialog.show(context),
-          icon: const Icon(Icons.help_outline_rounded),
-          label: const Text('Xem hướng dẫn chơi'),
-        ),
-      ],
-    ),
+        onPressed: () => GameHelpDialog.show(context),
+        icon: const Icon(Icons.help_outline_rounded),
+        label: const Text('Xem hướng dẫn chơi'),
+      ),
+    ],
   );
   Widget sound() => ListenableBuilder(
     listenable: AudioSettingsService.instance,

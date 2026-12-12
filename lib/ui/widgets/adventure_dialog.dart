@@ -346,7 +346,7 @@ class _AdventureDialogState extends State<AdventureDialog>
           color: GameConstants.pixelGold,
         ),
         const SizedBox(height: 10),
-        for (final mode in [RunMode.resit, RunMode.lightPack])
+        for (final mode in [RunMode.sandbox, RunMode.resit, RunMode.lightPack])
           panel(
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -354,10 +354,14 @@ class _AdventureDialogState extends State<AdventureDialog>
                 Row(
                   children: [
                     Icon(
-                      mode == RunMode.resit
+                      mode == RunMode.sandbox
+                          ? Icons.science_rounded
+                          : mode == RunMode.resit
                           ? Icons.timer_rounded
                           : Icons.backpack_outlined,
-                      color: GameConstants.pixelCyan,
+                      color: mode == RunMode.sandbox
+                          ? GameConstants.pixelEmerald
+                          : GameConstants.pixelCyan,
                       size: 26,
                     ),
                     const SizedBox(width: 8),
@@ -373,19 +377,27 @@ class _AdventureDialogState extends State<AdventureDialog>
                 ),
                 const SizedBox(height: 8),
                 text(mode.description),
-                const SizedBox(height: 8),
-                text(record(mode), size: 10),
+                if (mode != RunMode.sandbox) ...[
+                  const SizedBox(height: 8),
+                  text(record(mode), size: 10),
+                ],
                 const SizedBox(height: 10),
                 FilledButton(
                   key: ValueKey('challenge_${mode.name}'),
-                  onPressed: unlocked
+                  onPressed: (unlocked || mode == RunMode.sandbox)
                       ? () => Navigator.of(context).pop(mode)
                       : null,
                   style: FilledButton.styleFrom(
-                    backgroundColor: GameConstants.pixelGold,
+                    backgroundColor: mode == RunMode.sandbox
+                        ? GameConstants.pixelEmerald
+                        : GameConstants.pixelGold,
                     foregroundColor: GameConstants.pixelInk,
                   ),
-                  child: Text(unlocked ? 'Chọn màn chơi' : 'Chưa mở khóa'),
+                  child: Text(
+                    mode == RunMode.sandbox
+                        ? 'Vào Phòng Test Buff'
+                        : (unlocked ? 'Chọn màn chơi' : 'Chưa mở khóa'),
+                  ),
                 ),
               ],
             ),

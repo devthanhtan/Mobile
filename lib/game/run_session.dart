@@ -63,8 +63,7 @@ class RunSession {
     if (p == null) return;
     final newly = <WeaponEvolution>[];
     for (final e in WeaponEvolution.values) {
-      if (e.weapon != p.classInfo.primaryWeapon.kind &&
-          e.weapon != p.classInfo.secondaryWeapon.kind) {
+      if (e.weapon != p.classInfo.primaryWeapon.kind) {
         continue;
       }
       if (p.hasUpgrade(e.first) && p.hasUpgrade(e.second) && _found.add(e)) {
@@ -92,7 +91,7 @@ class RunSession {
   Future<void> initialize() async {
     await service.init();
     service.beginRun(game.runId);
-    if (game.resumeCheckpoint == null && service.checkpoint != null) {
+    if (service.checkpoint != null) {
       await service.discardCheckpoint();
     }
   }
@@ -118,15 +117,12 @@ class RunSession {
       await game.restoreCheckpoint(cp);
       if (_disposed) return;
       seconds = cp.number('seconds');
-      eventIndex = cp.number('eventIndex').toInt().clamp(0, 2);
-      activeEvent = RunEvent.values
-          .where((e) => e.name == cp.data['event'])
-          .firstOrNull;
-      eventLeft = cp.number('eventLeft');
-      volunteerTime = cp.number('volunteerTime');
+      eventIndex = 0;
+      activeEvent = null;
+      eventLeft = 0;
+      volunteerTime = 0;
       bossLostHp = cp.data['bossLostHp'] == true;
       hadBossFight = cp.data['hadBossFight'] == true;
-      restoreEventState(cp.data);
     } finally {
       if (!_disposed) {
         restoring = false;
@@ -137,10 +133,6 @@ class RunSession {
     if (_disposed) return;
     onUpgradeChanged();
     game.offerRestoredUpgrade(cp);
-    final pending = RunEvent.values
-        .where((e) => e.name == cp.data['offer'])
-        .firstOrNull;
-    if (pending != null && !game.isChoosingUpgrade) _offer(pending);
     say(game.arena.hint);
     unawaited(saveCheckpoint());
   }
@@ -202,36 +194,11 @@ class RunSession {
         }
       }
     }
-    if (!game.isBossPhase &&
-        game.survivalDurationSeconds >= 60 &&
-        activeEvent == null &&
-        eventOffer.value == null &&
-        eventIndex < 2 &&
-        game.survivalDurationSeconds - game.elapsedSurvivalSeconds >= 26 &&
-        game.elapsedSurvivalSeconds >= (eventIndex == 0 ? 30 : 75)) {
-      final options = RunEvent.values.where((e) => e != previousEvent).toList();
-      final pick =
-          (game.selectedStage.id.hashCode.abs() +
-              DateTime.now().millisecond +
-              eventIndex) %
-          options.length;
-      _offer(options[pick]);
-    }
     _saveClock += dt;
     if (_saveClock >= 15) {
       _saveClock = 0;
       unawaited(saveCheckpoint());
     }
-  }
-
-  void _offer(RunEvent event) {
-    if (game.isChoosingUpgrade || game.isBossPhase || ended) return;
-    _resumeEvent = !game.paused;
-    _uiBeforeEvent = game.isPausedByUi;
-    game.clearPlayerInput();
-    game.isPausedByUi = true;
-    game.pauseEngine();
-    eventOffer.value = event;
   }
 
   bool chooseEvent(bool accept) {
@@ -342,18 +309,8 @@ class RunSession {
     });
   }
 
-  Future<bool> saveCheckpoint() {
-    final p = game.player;
-    if (ended ||
-        p == null ||
-        !p.isMounted ||
-        game.isGameOver ||
-        game.isVictory ||
-        restoring) {
-      return Future.value(false);
-    }
-    return service.saveCheckpoint(capture());
-  }
+  /// Không lưu checkpoint giữa trận — thoát trận coi như bỏ cuộc.
+  Future<bool> saveCheckpoint() => Future.value(true);
 
   Future<bool> finish(bool won) {
     ended = true;

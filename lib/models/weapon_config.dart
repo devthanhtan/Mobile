@@ -77,23 +77,23 @@ class WeaponConfig extends WeaponInfo {
   // KHAI BÁO 5 VŨ KHÍ CHUẨN CỦA SINH VIÊN HUIT
   // ===========================================================================
 
-  /// 1. Bút bi: bắn nhanh, sát thương thấp, đạn mực 3 frame + vệt xanh ngắn, muzzle flash nhỏ
+  /// 1. Bút bi: bắn liên thanh siêu nhanh, đạn mực điện tự xuyên 1 quái
   static const WeaponConfig pen = WeaponConfig(
     kind: WeaponKind.pen,
     name: 'Bút Bi Thần Tốc',
     assetPath: 'assets/images/${GameConstants.weaponPenPath}',
     flamePath: GameConstants.weaponPenPath,
-    fireRate: 5.0, // cooldown 0.20s
+    fireRate: 5.5, // cooldown ~0.18s
     damage: 24.0,
-    speed: 540.0,
-    pierce: 0,
+    speed: 660.0,
+    pierce: 1,
     bounce: 0,
     knockback: 6.0,
     brainpowerCost: 1.0,
     bulletColor: GameConstants.pixelCyan,
     secondaryColor: GameConstants.pixelHuitBlue,
     bulletVisualStyle: BulletVisualStyle.penInk,
-    hitParticleCount: 3,
+    hitParticleCount: 4,
     sfxHook: GameConstants.sfxShootAudio,
     strategy: PenWeaponStrategy(),
   );
@@ -119,47 +119,49 @@ class WeaponConfig extends WeaponInfo {
     strategy: LaptopLaserWeaponStrategy(),
   );
 
-  /// 3. USB: ném xoay như shuriken (4 frame xoay), nảy tường tối đa 2 lần, sát thương mỗi lần nảy
+  /// 3. USB: phi tiêu xoay cỡ lớn, tự động nảy truy đuổi giữa các quái tối đa 2 lần (+ nảy tường)
   static const WeaponConfig usb = WeaponConfig(
     kind: WeaponKind.usb,
     name: 'USB Phi Tiêu',
     assetPath: 'assets/images/${GameConstants.weaponUsbPath}',
     flamePath: GameConstants.weaponUsbPath,
-    fireRate: 3.6,
-    damage: 28.0,
-    speed: 520.0,
+    fireRate: 3.0,
+    damage: 32.0,
+    speed: 540.0,
     pierce: 0,
     bounce: 2,
-    knockback: 9.0,
+    knockback: 10.0,
     brainpowerCost: 2.0,
     bulletColor: GameConstants.pixelGold,
-    secondaryColor: GameConstants.pixelSlate,
+    secondaryColor: GameConstants.pixelCyan,
     bulletVisualStyle: BulletVisualStyle.usbShuriken,
-    hitParticleCount: 4,
+    hitParticleCount: 6,
     sfxHook: GameConstants.sfxUsbAudio,
     strategy: UsbShurikenWeaponStrategy(),
   );
 
-  /// 4. Trà sữa: đạn trân châu nảy nhẹ, trúng quái hồi máu nhỏ + hiệu ứng bong bóng khi trúng
+  /// 4. Trà sữa: shotgun bắn chùm 3 viên trân châu hình quạt, nổ bong bóng làm chậm & hồi máu
   static const WeaponConfig boba = WeaponConfig(
     kind: WeaponKind.boba,
     name: 'Trà Sữa Trân Châu',
     assetPath: 'assets/images/${GameConstants.weaponBobaPath}',
     flamePath: GameConstants.weaponBobaPath,
-    fireRate: 3.3,
-    damage: 30.0,
-    speed: 470.0,
+    fireRate: 2.6,
+    damage: 18.0,
+    speed: 440.0,
     pierce: 0,
     bounce: 0,
-    knockback: 8.0,
+    knockback: 10.0,
     brainpowerCost: 1.5,
     healOnHit: GameConstants.maxLifestealPerHit,
     bulletColor: GameConstants.pixelTan,
     secondaryColor: GameConstants.pixelEmerald,
     bulletVisualStyle: BulletVisualStyle.bobaPearl,
-    hitParticleCount: 5,
+    hitParticleCount: 7,
     hitBubbleEffect: true,
     sfxHook: GameConstants.sfxBobaAudio,
+    bulletCount: 3,
+    spreadAngleRadians: 0.34,
     strategy: BobaWeaponStrategy(),
   );
 
@@ -225,7 +227,7 @@ abstract class WeaponStrategy {
     required Vector2 aimDir,
   });
 
-  /// Cùng một đường phát đạn cho ba vũ khí; tia phụ dùng pool và không phát thêm SFX/VFX.
+  /// Cùng một đường phát đạn cho ba vũ khí; hỗ trợ chùm shotgun (Trà sữa), xuyên (Bút bi) và nảy truy đuổi (USB).
   static void fireProjectiles({
     required PlayerComponent player,
     required HuitDeadlineGame game,
@@ -241,15 +243,24 @@ abstract class WeaponStrategy {
     final evolution = WeaponEvolution.forWeapon(config.kind);
     final bounce =
         config.bounce + (player.hasUpgrade(RunUpgrade.ricochet) ? 1 : 0);
-    for (var i = 0; i < (split ? 3 : 1); i++) {
-      final sign = i == 1 ? -1.0 : 1.0;
-      final dx = i == 0
-          ? aimDir.x
-          : aimDir.x * 0.983843693 - aimDir.y * 0.179029573 * sign;
-      final dy = i == 0
-          ? aimDir.y
-          : aimDir.y * 0.983843693 + aimDir.x * 0.179029573 * sign;
-      final multiplier = i == 0 ? 1.0 : 0.25;
+    final baseCount = config.bulletCount.clamp(1, 5);
+    final totalCount = baseCount + (split ? 2 : 0);
+    final baseAngle = math.atan2(aimDir.y, aimDir.x);
+    final stepAngle = baseCount > 1
+        ? config.spreadAngleRadians / (baseCount - 1)
+        : 0.18;
+    final centerIdx = (totalCount - 1) * 0.5;
+    final basePierce = config.pierce + (evolved && config.kind == WeaponKind.pen ? 1 : 0);
+    final isBoba = config.kind == WeaponKind.boba;
+    final isUsb = config.kind == WeaponKind.usb;
+
+    for (var i = 0; i < totalCount; i++) {
+      final offset = i - centerIdx;
+      final isExtraSplit = split && (i == 0 || i == totalCount - 1);
+      final angle = baseAngle + offset * stepAngle;
+      final dx = math.cos(angle);
+      final dy = math.sin(angle);
+      final multiplier = isExtraSplit ? 0.5 : 1.0;
       game.spawnBullet(
         x: x,
         y: y,
@@ -266,19 +277,15 @@ abstract class WeaponStrategy {
         bulletRadius: bulletRadius,
         visualStyle: config.bulletVisualStyle,
         remainingBounces:
-            bounce +
-            (evolved && config.kind == WeaponKind.usb && i == 0 ? 1 : 0),
-        remainingPierces: evolved && config.kind == WeaponKind.pen && i == 0
-            ? 1
-            : 0,
-        slowOnHit: evolved && config.kind == WeaponKind.boba,
-        seekOnBounce: evolved && config.kind == WeaponKind.usb && i == 0,
-        healOnHit: i == 0
-            ? config.healOnHit *
-                  (evolved && config.kind == WeaponKind.boba ? .75 : 1)
+            bounce + (evolved && isUsb && !isExtraSplit ? 1 : 0),
+        remainingPierces: !isExtraSplit ? basePierce : 0,
+        slowOnHit: isBoba,
+        seekOnBounce: isUsb,
+        healOnHit: !isExtraSplit
+            ? config.healOnHit * (evolved && isBoba ? 0.75 : 1.0)
             : 0,
         bubbleOnHit: config.hitBubbleEffect,
-        knockback: config.knockback * (i == 0 ? 1 : 0.65),
+        knockback: config.knockback * (isExtraSplit ? 0.65 : 1.0),
       );
     }
   }
@@ -303,12 +310,12 @@ class PenWeaponStrategy extends WeaponStrategy {
     final tipX = muzzle.x;
     final tipY = muzzle.y;
 
-    // Muzzle flash nhỏ ở đầu ngòi bút (lấy từ pool trong CombatVfxLayerComponent)
+    // Muzzle flash sáng ở đầu ngòi bút (lấy từ pool trong CombatVfxLayerComponent)
     game.spawnMuzzleFlash(
       x: tipX,
       y: tipY,
       color: config.bulletColor,
-      radius: 7.0,
+      radius: 9.0,
     );
 
     WeaponStrategy.fireProjectiles(
@@ -316,8 +323,8 @@ class PenWeaponStrategy extends WeaponStrategy {
       game: game,
       config: config,
       aimDir: aimDir,
-      bulletRadius: 7.5,
-      rangeScale: 1.0,
+      bulletRadius: 8.0,
+      rangeScale: 1.15,
     );
   }
 }
@@ -511,7 +518,7 @@ class UsbShurikenWeaponStrategy extends WeaponStrategy {
       x: tipX,
       y: tipY,
       color: config.bulletColor,
-      radius: 6.5,
+      radius: 8.5,
     );
 
     WeaponStrategy.fireProjectiles(
@@ -519,8 +526,8 @@ class UsbShurikenWeaponStrategy extends WeaponStrategy {
       game: game,
       config: config,
       aimDir: aimDir,
-      bulletRadius: 9.0,
-      rangeScale: 1.45,
+      bulletRadius: 11.5,
+      rangeScale: 1.55,
     );
   }
 }
@@ -545,7 +552,7 @@ class BobaWeaponStrategy extends WeaponStrategy {
       x: tipX,
       y: tipY,
       color: config.secondaryColor,
-      radius: 7.5,
+      radius: 9.5,
     );
 
     WeaponStrategy.fireProjectiles(
@@ -553,8 +560,8 @@ class BobaWeaponStrategy extends WeaponStrategy {
       game: game,
       config: config,
       aimDir: aimDir,
-      bulletRadius: 8.5,
-      rangeScale: 1.0,
+      bulletRadius: 9.5,
+      rangeScale: 0.78,
     );
   }
 }

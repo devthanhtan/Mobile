@@ -7,12 +7,13 @@ import '../components/item_component.dart';
 import '../constants.dart';
 
 /// Bộ hoạt ảnh đã cache sẵn cho Nhân vật & Quái:
-/// - Nhân vật (10 frame = 640x64): idle 2f (0..1), walk 4f (2..5), dash 1f (6), hit 1f (7), death 2f (8..9)
-/// - Quái thường (5 frame = 320x64): idle/walk 2f (0..1), hit 1f (2), death 2f (3..4), dash = null
+/// - Nhân vật (12 frame = 1536x128): idle 2f (0..1), walk 4f (2..5), dash 1f (6), hit 1f (7), death 2f (8..9), shoot 2f (10..11)
+/// - Quái thường (5 frame = 640x128): idle/walk 2f (0..1), hit 1f (2), death 2f (3..4), dash/shoot = null
 class ActorAnimationBundle {
   final SpriteAnimation idle;
   final SpriteAnimation walk;
   final SpriteAnimation? dash;
+  final SpriteAnimation? shoot;
   final SpriteAnimation hit;
   final SpriteAnimation death;
 
@@ -20,6 +21,7 @@ class ActorAnimationBundle {
     required this.idle,
     required this.walk,
     this.dash,
+    this.shoot,
     required this.hit,
     required this.death,
   });
@@ -166,10 +168,14 @@ class PixelSpriteCache {
     final sheetImg = await _loadSheetOrFallbackBase(images, baseFlamePath);
     final cell = sheetImg.height.toDouble();
 
+    final totalCols = (sheetImg.width ~/ cell.round()).clamp(1, 64);
     playerAnimations = ActorAnimationBundle(
       idle: _sliceStrip(sheetImg, start: 0, count: 2, cell: cell, stepTime: 0.24, loop: true),
       walk: _sliceStrip(sheetImg, start: 2, count: 4, cell: cell, stepTime: 0.12, loop: true),
       dash: _sliceStrip(sheetImg, start: 6, count: 1, cell: cell, stepTime: 0.12, loop: true),
+      shoot: totalCols >= 12
+          ? _sliceStrip(sheetImg, start: 10, count: 2, cell: cell, stepTime: 0.08, loop: false)
+          : null,
       hit: _sliceStrip(sheetImg, start: 7, count: 1, cell: cell, stepTime: 0.08, loop: false),
       death: _sliceStrip(sheetImg, start: 8, count: 2, cell: cell, stepTime: 0.12, loop: false),
     );

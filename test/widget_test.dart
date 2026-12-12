@@ -74,15 +74,13 @@ void main() {
                     .game
                 as FlameGame;
         await _waitForReady(tester, previousGame);
-        await tester.tap(
-          find.byKey(
-            Key(
-              inMatch
-                  ? 'game_audio_settings_button'
-                  : 'lobby_audio_settings_button',
-            ),
-          ),
-        );
+        if (inMatch) {
+          await tester.tap(find.byKey(const Key('game_pause_button')));
+          await tester.pump();
+          await tester.tap(find.byKey(const Key('pause_settings_button')));
+        } else {
+          await tester.tap(find.byKey(const Key('lobby_audio_settings_button')));
+        }
         await tester.pumpAndSettle();
         expect(previousGame.paused, isTrue);
         await tester.tap(find.byKey(const Key('settings_home_button')));

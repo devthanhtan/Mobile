@@ -99,6 +99,7 @@ class GameConstants {
   // --- Full Flutter Asset Paths (UI & Preview) ---
   static const String splashBgAsset = 'assets/images/ui/splash_bg.png';
   static const String loadingBgAsset = 'assets/images/ui/loading_bg.png';
+  static const String huitLogoAsset = 'assets/images/ui/huit_logo.png';
   static const String lobbyBgAsset = 'assets/images/ui/lobby_bg.png';
   static const String lobbyFlameBgPath = 'ui/lobby_bg.png';
   static const String cutsceneIntro1Asset =
@@ -108,9 +109,12 @@ class GameConstants {
   static const String cutsceneOutroAsset =
       'assets/images/ui/cutscene_outro.png';
   static const String portalGateSheetPath = 'ui/portal_gate_sheet.png';
+  static const String vfxLightningSheetPath = 'ui/vfx_lightning_sheet.png';
+  static const String vfxNovaSheetPath = 'ui/vfx_nova_sheet.png';
 
   // --- Audio Filenames (relative to assets/audio/) ---
   static const String bgmThemeAudio = 'bgm_theme.wav';
+  static const String bgmBossAudio = 'bgm_boss.wav';
   static const String sfxShootAudio = 'sfx_shoot.wav';
   static const String sfxDashAudio = 'sfx_dash.wav';
   static const String sfxUiAudio = 'sfx_ui.wav';
@@ -118,6 +122,15 @@ class GameConstants {
   static const String sfxUsbAudio = 'sfx_usb.wav';
   static const String sfxBobaAudio = 'sfx_boba.wav';
   static const String sfxMeleeAudio = 'sfx_melee.wav';
+  static const String sfxLightningAudio = 'sfx_lightning.wav';
+  static const String sfxExplosionAudio = 'sfx_explosion.wav';
+  static const String sfxSkillAudio = 'sfx_skill.wav';
+  static const String sfxPickupAudio = 'sfx_pickup.wav';
+  static const String sfxHitAudio = 'sfx_hit.wav';
+  static const String sfxPlayerHurtAudio = 'sfx_player_hurt.wav';
+  static const String sfxVictoryAudio = 'sfx_victory.wav';
+  static const String sfxGameoverAudio = 'sfx_gameover.wav';
+  static const String sfxBuffReadyAudio = 'sfx_buff_ready.wav';
 
   // --- Asset Paths Relative to assets/images/ (for Flame Images) ---
   // Player & NPC
@@ -219,8 +232,8 @@ class GameConstants {
   static const Color hudTextSecondaryColor = pixelSlate;
 
   // --- HUD Typography & Pixel Frame Tokens ---
-  /// Font pixel fallback không cần thêm package ngoài (khuyến nghị Google Fonts: Pixelify Sans)
-  static const String pixelFontFamily = 'monospace';
+  /// Font game góc cạnh Chakra Petch (Medium + Bold, hỗ trợ đầy đủ tiếng Việt, sắc nét mọi cỡ)
+  static const String pixelFontFamily = 'ChakraPetch';
   static const List<FontFeature> hudTabularFigures = [
     FontFeature.tabularFigures(),
   ];
@@ -286,7 +299,7 @@ class GameConstants {
   }) {
     return TextStyle(
       fontFamily: pixelFontFamily,
-      fontSize: fontSize,
+      fontSize: (fontSize + 1.0).roundToDouble(),
       color: color,
       fontWeight: fontWeight,
       letterSpacing: letterSpacing,

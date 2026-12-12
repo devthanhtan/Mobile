@@ -458,16 +458,7 @@ void main() {
         await flushUi(tester);
         await tester.tap(find.text('VỀ SẢNH'));
         await flushUi(tester);
-        if (!won) {
-          expect(find.byKey(const Key('confirm_lobby')), findsOneWidget);
-          expect(find.textContaining('Trận đấu đã kết thúc.'), findsOneWidget);
-          await tester.tap(find.byKey(const Key('cancel_navigation')));
-          await flushUi(tester);
-          expect(find.byType(GameScreen), findsOneWidget);
-          await tester.tap(find.text('VỀ SẢNH'));
-          await flushUi(tester);
-          await tester.tap(find.byKey(const Key('confirm_lobby')));
-        }
+        expect(find.byKey(const Key('confirm_lobby')), findsNothing);
         for (
           var i = 0;
           i < 20 && find.byType(GameScreen).evaluate().isNotEmpty;
@@ -594,7 +585,10 @@ void main() {
       await tester.tap(find.byKey(const Key('inventory_close')));
       await flushUi(tester);
       expect(lobby.paused, isFalse);
-      await tester.tap(find.byKey(const Key('lobby_workshop_button')));
+      expect(find.byKey(const Key('lobby_workshop_button')), findsNothing);
+      lobby.lobbyPlayer!.position.setFrom(LobbyGame.shopCounterSpot);
+      await tester.pump(const Duration(milliseconds: 100));
+      lobby.interactOrStep();
       await flushUi(tester);
       expect(find.byKey(const Key('purchase_pen')), findsOneWidget);
       expect(find.byKey(const Key('equip_pen')), findsNothing);

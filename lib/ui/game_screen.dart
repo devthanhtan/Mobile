@@ -14,7 +14,6 @@ import '../utils/fps_monitor.dart';
 import 'cutscene_screen.dart';
 import 'widgets/audio_settings_dialog.dart';
 import 'widgets/game_controls.dart';
-import 'widgets/game_help_dialog.dart';
 import 'widgets/navigation_dialog.dart';
 
 /// Màn hình chiến đấu nằm ngang tích hợp HUD sinh tồn, Boss HP Bar và cụm nút Soul Knight
@@ -53,6 +52,7 @@ class _GameScreenState extends State<GameScreen> {
       selectedStage: _stage,
       runMode: widget.runMode,
       resumeCheckpoint: widget.resumeCheckpoint,
+      enableBossDialogue: true,
       survivalDurationSeconds: widget.resumeCheckpoint?.number('duration'),
     );
   }
@@ -72,11 +72,10 @@ class _GameScreenState extends State<GameScreen> {
       }
       _game.isPausedByUi = _isPaused;
       _game.paused = _isPaused;
-      if (_isPaused) unawaited(_game.session.saveCheckpoint());
     });
   }
 
-  Future<void> _openGameDialog({bool help = false}) async {
+  Future<void> _openGameDialog() async {
     if (_dialogOpen || _game.isChoosingDecision) return;
     _dialogOpen = true;
     final wasPaused = _game.paused;
@@ -86,18 +85,13 @@ class _GameScreenState extends State<GameScreen> {
     _game.pauseEngine();
     SettingsAction? action;
     try {
-      unawaited(_game.session.saveCheckpoint());
       await _game.bankCoins();
       if (!mounted) return;
-      if (help) {
-        await GameHelpDialog.show(context);
-      } else {
-        action = await AudioSettingsDialog.show(
-          context,
-          showReturnToLobby: true,
-          beforeNavigation: _persistForNavigation,
-        );
-      }
+      action = await AudioSettingsDialog.show(
+        context,
+        showReturnToLobby: true,
+        beforeNavigation: _persistForNavigation,
+      );
     } finally {
       _dialogOpen = false;
       if (mounted && action == null) {
@@ -112,16 +106,12 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   Future<bool> _persistForNavigation() async {
-    final saved =
-        _game.isGameOver ||
-        _game.isVictory ||
-        await _game.session.saveCheckpoint();
     final banked = await _game.bankCoins();
-    if (!saved || !banked) {
+    if (!banked) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Chưa lưu được trận. Hãy thử lại trước khi rời.'),
+            content: Text('Chưa lưu được xu. Hãy thử lại trước khi rời.'),
           ),
         );
       }
@@ -149,14 +139,13 @@ class _GameScreenState extends State<GameScreen> {
     try {
       if (confirm &&
           !_game.isVictory &&
+          !_game.isGameOver &&
           !await confirmGameNavigation(
             context,
             destination: 'lobby',
             title: 'Về sảnh chờ?',
-            message: _game.isGameOver
-                ? 'Bạn có muốn về sảnh chờ không? Trận đấu đã kết thúc.'
-                : 'Bạn có muốn về sảnh chờ không? Trận đang chơi sẽ được lưu; chọn màn để tiếp tục sau.',
-            confirmLabel: 'Về sảnh chờ',
+            message: 'Thoát trận sẽ coi như bỏ cuộc. Bạn có muốn về sảnh chờ không?',
+            confirmLabel: 'Về sảnh',
           )) {
         return;
       }
@@ -227,8 +216,8 @@ class _GameScreenState extends State<GameScreen> {
               ),
             ),
 
-            // 2b. Bộ đếm FPS / Frame time (chỉ hiển thị trong debug / profile / SHOW_FPS)
-            if (FpsOverlayWidget.isEnabled)
+            // 2b. Bộ đếm FPS / Frame time (chỉ hiển thị trong chế độ Test Buff)
+            if (_game.isSandbox)
               SafeArea(
                 child: Align(
                   alignment: Alignment.bottomCenter,
@@ -415,100 +404,21 @@ class _GameScreenState extends State<GameScreen> {
                     : _buildUpgradeOverlay(choices),
               ),
             ),
-            ValueListenableBuilder<RunEvent?>(
-              valueListenable: _game.session.eventOffer,
-              builder: (context, event, _) => event == null
+            ValueListenableBuilder<bool>(
+              valueListenable: _game.showBossDialogueNotifier,
+              builder: (context, show, _) => !show
                   ? const SizedBox.shrink()
-                  : PopScope(canPop: false, child: _buildEventOffer(event)),
+                  : _BossDialogueOverlay(
+                      playerClass: widget.selectedClass,
+                      stage: _stage,
+                      onFinished: _game.dismissBossDialogue,
+                    ),
             ),
           ],
         ),
       ),
     );
   }
-
-  Widget _buildEventOffer(RunEvent event) => ColoredBox(
-    color: GameConstants.hudOverlayScrimColor,
-    child: Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 500),
-          padding: const EdgeInsets.all(20),
-          decoration: GameConstants.hudPixelBoxDecoration(
-            color: GameConstants.cardColor,
-            borderColor: GameConstants.pixelGold,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.bolt_rounded,
-                color: GameConstants.pixelGold,
-                size: 32,
-              ),
-              const Text(
-                'CƠ HỘI TRONG TRẬN',
-                style: TextStyle(color: GameConstants.pixelCyan, fontSize: 11),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                event.title,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                event.description,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: GameConstants.pixelCream,
-                  fontSize: 14,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      key: const Key('decline_run_event'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: GameConstants.pixelCyan,
-                        side: const BorderSide(color: GameConstants.pixelCyan),
-                      ),
-                      onPressed: () => _game.session.chooseEvent(false),
-                      child: const Text('Bỏ qua'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton(
-                      key: const Key('accept_run_event'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: GameConstants.pixelGold,
-                        foregroundColor: GameConstants.pixelInk,
-                      ),
-                      onPressed: () => _game.session.chooseEvent(true),
-                      child: const Text('Nhận thử thách'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Trận đang dừng để bạn lựa chọn.',
-                style: TextStyle(color: Colors.white54, fontSize: 11),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
 
   Widget _buildTouchControls() => SafeArea(
     child: ListenableBuilder(
@@ -550,13 +460,9 @@ class _GameScreenState extends State<GameScreen> {
     TouchControl.shoot => ShootButton(
       key: const Key('shoot_control'),
       size: side,
-      manualAim: !settings.autoAimEnabled,
+      manualAim: false,
       onShootingChanged: (active) => _game.setShooting(active),
-      onAimChanged: (dir) {
-        if (dir != null && !settings.autoAimEnabled) {
-          _game.setShooting(true, aimDirection: dir);
-        }
-      },
+      onAimChanged: (_) {},
     ),
     TouchControl.skill => ValueListenableBuilder<bool>(
       valueListenable: _game.classSkillAvailableNotifier,
@@ -565,6 +471,7 @@ class _GameScreenState extends State<GameScreen> {
         size: side,
         onActivate: _game.triggerClassSkill,
         enabled: available,
+        accentColor: widget.selectedClass.themeColor,
         icon: widget.selectedClass.skill.icon,
         tooltip:
             '${widget.selectedClass.skill.title}: ${widget.selectedClass.skill.description} (${widget.selectedClass.skill.cost.toInt()} CX)',
@@ -581,154 +488,178 @@ class _GameScreenState extends State<GameScreen> {
         onDash: _game.triggerDash,
       ),
     ),
-    TouchControl.weapon => ValueListenableBuilder<int>(
-      valueListenable: _game.activeWeaponIndexNotifier,
-      builder: (context, index, _) => WeaponSwitchButton(
-        size: side,
-        weaponAssetPath: widget
-            .selectedClass
-            .loadout[index.clamp(0, widget.selectedClass.loadout.length - 1)]
-            .assetPath,
-        activeSlotNumber: index + 1,
-        onSwitch: _game.switchWeapon,
-      ),
-    ),
   };
 
-  Widget _buildUpgradeOverlay(List<RunUpgrade> choices) => ColoredBox(
-    key: const Key('run_upgrade_overlay'),
-    color: GameConstants.hudOverlayScrimColor,
-    child: Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 850),
-          padding: const EdgeInsets.all(14),
-          decoration: GameConstants.hudPixelBoxDecoration(
-            color: GameConstants.pixelInk,
-            borderColor: GameConstants.pixelGold,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'CHỌN MỘT NÂNG CẤP',
-                style: TextStyle(
-                  color: GameConstants.pixelGold,
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 5),
-              const Text(
-                'Chọn một thẻ để tiếp tục trận.',
-                style: TextStyle(color: Colors.white60, fontSize: 12),
-              ),
-              const SizedBox(height: 12),
-              LayoutBuilder(
-                builder: (context, c) => GridView.count(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  crossAxisCount: c.maxWidth >= 480 ? 3 : 1,
-                  mainAxisExtent: 250,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
+  Widget _buildUpgradeOverlay(List<RunUpgrade> choices) {
+    final step =
+        (_game.runUpgradesNotifier.value.length + 1).clamp(
+          1,
+          HuitDeadlineGame.maxRunUpgrades,
+        );
+    return ColoredBox(
+      key: const Key('run_upgrade_overlay'),
+      color: Colors.black.withValues(alpha: 0.45),
+      child: Align(
+        alignment: const Alignment(0, -0.36),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 560),
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            decoration: GameConstants.hudPixelBoxDecoration(
+              color: GameConstants.pixelInk.withValues(alpha: 0.94),
+              borderColor: GameConstants.pixelGold,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    for (final upgrade in choices) _upgradeCard(upgrade),
+                    const Icon(
+                      Icons.auto_awesome_rounded,
+                      color: GameConstants.pixelGold,
+                      size: 16,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'CHỌN BUFF ($step/${HuitDeadlineGame.maxRunUpgrades})',
+                      style: const TextStyle(
+                        color: GameConstants.pixelGold,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
                   ],
                 ),
-              ),
-            ],
+                const SizedBox(height: 8),
+                LayoutBuilder(
+                  builder: (context, c) => GridView.count(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    crossAxisCount: c.maxWidth >= 380 ? 3 : 1,
+                    mainAxisExtent: 174,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    children: [
+                      for (final upgrade in choices) _upgradeCard(upgrade),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
+
   Widget _upgradeCard(RunUpgrade upgrade) {
-    final accent = upgrade == RunUpgrade.vitality
-        ? GameConstants.pixelEmerald
-        : upgrade == RunUpgrade.focus
-        ? GameConstants.pixelGold
-        : GameConstants.pixelCyan;
+    final isSkill = upgrade.isSkill;
+    final accent = isSkill ? GameConstants.pixelCyan : GameConstants.pixelGold;
     final combo = _game.player?.comboPreview(upgrade) ?? '';
     return Material(
-      color: const Color(0xFF20283E),
+      color: const Color(0xFF1E263B),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: accent, width: 2),
+        borderRadius: BorderRadius.circular(6),
+        side: BorderSide(color: accent, width: 1.8),
       ),
       child: InkWell(
         key: ValueKey('upgrade_${upgrade.name}'),
         onTap: () => _game.chooseRunUpgrade(upgrade),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(6),
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Center(
-                child: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: .12),
-                    border: Border.all(color: accent.withValues(alpha: .4)),
-                  ),
-                  child: Icon(upgrade.icon, color: accent, size: 28),
-                ),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                height: 38,
-                child: Center(
-                  child: Text(
-                    upgrade.title,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(3),
+                      border: Border.all(
+                        color: accent.withValues(alpha: 0.7),
+                        width: 1,
+                      ),
+                    ),
+                    child: Text(
+                      upgrade.category.label,
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.4,
+                      ),
                     ),
                   ),
+                  Icon(upgrade.icon, color: accent, size: 18),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                upgrade.title,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 12,
+                  height: 1.15,
                 ),
               ),
+              const SizedBox(height: 4),
               Expanded(
                 child: Center(
                   child: Text(
                     upgrade.description,
                     textAlign: TextAlign.center,
-                    maxLines: 4,
-                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 10.5,
+                      height: 1.2,
+                    ),
                   ),
                 ),
               ),
-              SizedBox(
-                height: 32,
-                child: Text(
-                  combo,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: GameConstants.pixelEmerald,
-                    fontSize: 10,
+              if (combo.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text(
+                    combo,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: GameConstants.pixelEmerald,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-              ),
               Container(
-                height: 30,
+                height: 24,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: accent,
                   borderRadius: BorderRadius.circular(4),
                 ),
                 child: const Text(
-                  'CHỌN THẺ',
+                  'CHỌN',
                   style: TextStyle(
                     color: GameConstants.pixelInk,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w900,
                   ),
                 ),
               ),
@@ -740,8 +671,12 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   Widget _buildLeftPlayerStatsHud() {
-    return Container(
-      key: const Key('hud_player_stats'),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          key: const Key('hud_player_stats'),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: GameConstants.hudPixelBoxDecoration(
         color: GameConstants.hudSurfaceColor,
@@ -979,7 +914,192 @@ class _GameScreenState extends State<GameScreen> {
                   ),
                 ],
               ),
+              const SizedBox(height: 3),
+              // Hàng 3: Tiến độ chọn thẻ Buff tiếp theo
+              ListenableBuilder(
+                key: const Key('hud_next_buff_progress'),
+                listenable: Listenable.merge([
+                  _game.killCountNotifier,
+                  _game.runUpgradesNotifier,
+                ]),
+                builder: (context, _) {
+                  final pickedCount =
+                      _game.runUpgradesNotifier.value.length;
+                  final maxUpgrades = HuitDeadlineGame.maxRunUpgrades;
+                  if (pickedCount >= maxUpgrades) {
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.auto_awesome_rounded,
+                          color: GameConstants.pixelEmerald,
+                          size: 11,
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          'BUFF TỐI ĐA ($maxUpgrades/$maxUpgrades)',
+                          style: GameConstants.hudTextStyle(
+                            fontSize: 9.5,
+                            color: GameConstants.pixelEmerald,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    );
+                  }
+                  final kills = _game.killCountNotifier.value;
+                  final step = HuitDeadlineGame.upgradeKillTarget;
+                  final prevTarget = pickedCount * step;
+                  final nextTarget = (pickedCount + 1) * step;
+                  final ratio = ((kills - prevTarget) / step).clamp(0.0, 1.0);
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.auto_awesome_rounded,
+                        color: GameConstants.pixelGold,
+                        size: 11,
+                      ),
+                      const SizedBox(width: 4),
+                      Container(
+                        width: 68,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: GameConstants.hudTrackBgColor,
+                          borderRadius: BorderRadius.circular(2),
+                          border: Border.all(
+                            color: GameConstants.cardBorderColor,
+                            width: 0.8,
+                          ),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(1.5),
+                          child: LinearProgressIndicator(
+                            value: ratio,
+                            backgroundColor: Colors.transparent,
+                            valueColor: const AlwaysStoppedAnimation(
+                              GameConstants.pixelGold,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        'BUFF $kills/$nextTarget',
+                        style: GameConstants.hudTextStyle(
+                          fontSize: 9.5,
+                          color: GameConstants.pixelGold,
+                          fontWeight: FontWeight.w800,
+                          tabularNumbers: true,
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ],
+          ),
+        ],
+      ),
+    ),
+        _buildActiveItemBuffsRow(),
+      ],
+    );
+  }
+
+  /// Hàng icon hiển thị các buff vật phẩm nhặt được ngay dưới thanh trạng thái nhân vật
+  Widget _buildActiveItemBuffsRow() {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        _game.shieldCountNotifier,
+        _game.coffeeBuffRemainingNotifier,
+      ]),
+      builder: (context, _) {
+        final shields = _game.shieldCountNotifier.value;
+        final coffee = _game.coffeeBuffRemainingNotifier.value;
+        if (shields <= 0 && coffee <= 0.01) {
+          return const SizedBox.shrink();
+        }
+        return Padding(
+          padding: const EdgeInsets.only(top: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (shields > 0)
+                _buildItemBuffBadge(
+                  key: const Key('hud_item_buff_shield'),
+                  assetPath: 'assets/images/${GameConstants.itemShieldPath}',
+                  label: 'KHIÊN x$shields',
+                  color: GameConstants.pixelCyan,
+                  progress: (shields / 2.0).clamp(0.0, 1.0),
+                ),
+              if (shields > 0 && coffee > 0.01) const SizedBox(width: 6),
+              if (coffee > 0.01)
+                _buildItemBuffBadge(
+                  key: const Key('hud_item_buff_coffee'),
+                  assetPath: 'assets/images/${GameConstants.itemCoffeePath}',
+                  label: '${coffee.toStringAsFixed(1)}s',
+                  color: GameConstants.hudGoldColor,
+                  progress: (coffee / 6.0).clamp(0.0, 1.0),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildItemBuffBadge({
+    required Key key,
+    required String assetPath,
+    required String label,
+    required Color color,
+    required double progress,
+  }) {
+    return Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: GameConstants.hudPixelBoxDecoration(
+        color: GameConstants.hudSurfaceColor.withValues(alpha: 0.92),
+        borderColor: color,
+        borderWidth: 1.4,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Image.asset(
+                assetPath,
+                width: 15,
+                height: 15,
+                filterQuality: FilterQuality.none,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: GameConstants.hudTextStyle(
+                  fontSize: 9.5,
+                  color: color,
+                  fontWeight: FontWeight.w800,
+                  tabularNumbers: true,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          SizedBox(
+            width: 56,
+            height: 3.5,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(1.5),
+              child: LinearProgressIndicator(
+                value: progress,
+                backgroundColor: GameConstants.hudTrackBgColor,
+                valueColor: AlwaysStoppedAnimation(color),
+              ),
+            ),
           ),
         ],
       ),
@@ -1160,10 +1280,294 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
+  Future<void> _openSandboxBuffPanel() async {
+    if (!widget.runMode.name.contains('sandbox') || _dialogOpen) return;
+    _dialogOpen = true;
+    final wasPaused = _game.paused;
+    final wasUiPaused = _game.isPausedByUi;
+    _game.clearPlayerInput();
+    _game.isPausedByUi = true;
+    _game.pauseEngine();
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => Dialog(
+          backgroundColor: GameConstants.pixelInk,
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: 12,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: const BorderSide(
+              color: GameConstants.pixelEmerald,
+              width: 2,
+            ),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 620, maxHeight: 330),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+              child: ValueListenableBuilder<List<RunUpgrade>>(
+                valueListenable: _game.runUpgradesNotifier,
+                builder: (context, activeUpgrades, _) {
+                  final skillCards = RunUpgrade.values
+                      .where((u) => u.isSkill)
+                      .toList();
+                  final statCards = RunUpgrade.values
+                      .where((u) => !u.isSkill)
+                      .toList();
+                  Widget buildChip(RunUpgrade u) {
+                    final on = activeUpgrades.contains(u);
+                    final accent = u.isSkill
+                        ? GameConstants.pixelCyan
+                        : GameConstants.pixelGold;
+                    return InkWell(
+                      key: ValueKey('sandbox_toggle_${u.name}'),
+                      onTap: () => _game.toggleSandboxUpgrade(u),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: on
+                              ? accent.withValues(alpha: 0.22)
+                              : const Color(0xFF1B2336),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: on ? accent : GameConstants.cardBorderColor,
+                            width: on ? 2 : 1,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              u.icon,
+                              size: 14,
+                              color: on ? accent : Colors.white54,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              u.title,
+                              style: TextStyle(
+                                color: on ? Colors.white : Colors.white60,
+                                fontSize: 11,
+                                fontWeight: on
+                                    ? FontWeight.w900
+                                    : FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.science_rounded,
+                            color: GameConstants.pixelEmerald,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'PHÒNG TEST BUFF (${activeUpgrades.length}/${RunUpgrade.values.length})',
+                              style: const TextStyle(
+                                color: GameConstants.pixelEmerald,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            key: const Key('sandbox_panel_close'),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            onPressed: () => Navigator.of(dialogContext).pop(),
+                            icon: const Icon(
+                              Icons.close_rounded,
+                              color: Colors.white70,
+                              size: 20,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          FilledButton(
+                            key: const Key('sandbox_enable_all'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: GameConstants.pixelEmerald,
+                              foregroundColor: GameConstants.pixelInk,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              minimumSize: const Size(0, 30),
+                            ),
+                            onPressed: () => _game.setAllSandboxUpgrades(true),
+                            child: const Text(
+                              'Bật hết',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                          OutlinedButton(
+                            key: const Key('sandbox_disable_all'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white70,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              minimumSize: const Size(0, 30),
+                            ),
+                            onPressed: () => _game.setAllSandboxUpgrades(false),
+                            child: const Text(
+                              'Tắt hết',
+                              style: TextStyle(fontSize: 11),
+                            ),
+                          ),
+                          OutlinedButton(
+                            key: const Key('sandbox_refill'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: GameConstants.pixelCyan,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              minimumSize: const Size(0, 30),
+                            ),
+                            onPressed: _game.refillSandboxVitals,
+                            child: const Text(
+                              'Hồi đầy HP/CX',
+                              style: TextStyle(fontSize: 11),
+                            ),
+                          ),
+                          FilledButton(
+                            key: const Key('sandbox_spawn_boss'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: GameConstants.hudDangerColor,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              minimumSize: const Size(0, 30),
+                            ),
+                            onPressed: () {
+                              _game.spawnBossNowForSandbox();
+                              Navigator.of(dialogContext).pop();
+                            },
+                            child: const Text(
+                              'Gọi Boss ngay',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'KỸ NĂNG PHỤ TRỢ DIỆT QUÁI',
+                                style: TextStyle(
+                                  color: GameConstants.pixelCyan,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [for (final u in skillCards) buildChip(u)],
+                              ),
+                              const SizedBox(height: 10),
+                              const Text(
+                                'CHỈ SỐ CƯỜNG HÓA NHÂN VẬT',
+                                style: TextStyle(
+                                  color: GameConstants.pixelGold,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [for (final u in statCards) buildChip(u)],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+    } finally {
+      _dialogOpen = false;
+      if (mounted) {
+        _game.clearPlayerInput();
+        _game.isPausedByUi = wasUiPaused;
+        if (!wasPaused) _game.resumeEngine();
+      }
+    }
+  }
+
   Widget _buildRightControlsHud() {
     final controls = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (widget.runMode == RunMode.sandbox) ...[
+          SizedBox(
+            height: GameConstants.hudMinTouchTarget,
+            child: FilledButton.icon(
+              key: const Key('sandbox_buff_button'),
+              onPressed: _openSandboxBuffPanel,
+              style: FilledButton.styleFrom(
+                backgroundColor: GameConstants.pixelEmerald,
+                foregroundColor: GameConstants.pixelInk,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(
+                    GameConstants.hudCornerRadius,
+                  ),
+                ),
+              ),
+              icon: const Icon(Icons.science_rounded, size: 18),
+              label: const Text(
+                'TEST BUFF',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
         Container(
           constraints: const BoxConstraints(
             maxWidth: GameConstants.hudStageChipMaxWidth,
@@ -1192,87 +1596,14 @@ class _GameScreenState extends State<GameScreen> {
         ),
         const SizedBox(width: 8),
         _buildPixelHudIconButton(
-          key: const Key('game_audio_settings_button'),
-          icon: Icons.settings_rounded,
-          iconSize: 22,
-          onTap: _openGameDialog,
-        ),
-        const SizedBox(width: 8),
-        _buildPixelHudIconButton(
+          key: const Key('game_pause_button'),
           icon: Icons.pause_rounded,
           iconSize: 24,
           onTap: _togglePause,
         ),
       ],
     );
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        controls,
-        const SizedBox(height: 6),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListenableBuilder(
-              listenable: ControlSettingsService.instance,
-              builder: (context, _) {
-                final settings = ControlSettingsService.instance;
-                return Tooltip(
-                  message: settings.autoAimEnabled
-                      ? 'Tự ngắm: giữ Bắn để khóa mục tiêu gần nhất'
-                      : 'Ngắm tay: kéo nút Bắn theo hướng muốn bắn',
-                  child: SizedBox(
-                    width: 54,
-                    height: 48,
-                    child: OutlinedButton(
-                      key: const Key('auto_aim_button'),
-                      style: OutlinedButton.styleFrom(
-                        padding: EdgeInsets.zero,
-                        foregroundColor: settings.autoAimEnabled
-                            ? GameConstants.pixelCyan
-                            : GameConstants.pixelGold,
-                        backgroundColor: GameConstants.pixelInk,
-                      ),
-                      onPressed: () async {
-                        _game.clearPlayerInput();
-                        final saved = await settings.setAutoAim(
-                          !settings.autoAimEnabled,
-                        );
-                        if (!saved && context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Chưa lưu được chế độ ngắm.'),
-                            ),
-                          );
-                        }
-                      },
-                      child: Text(
-                        settings.autoAimEnabled ? 'AUTO' : 'TAY',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(width: 6),
-            Tooltip(
-              message: 'Hướng dẫn chơi',
-              child: _buildPixelHudIconButton(
-                key: const Key('game_help_button'),
-                icon: Icons.help_outline_rounded,
-                iconSize: 24,
-                onTap: () => _openGameDialog(help: true),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
+    return controls;
   }
 
   Widget _buildPixelHudIconButton({
@@ -1350,17 +1681,117 @@ class _GameScreenState extends State<GameScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            Text(
-              'Điểm: ${_game.score}   •   Tiêu diệt: ${_game.killCount}   •   Xu: ${_game.coinCount}',
-              textAlign: TextAlign.center,
-              style: GameConstants.hudTextStyle(
-                fontSize: GameConstants.hudModalBodySize,
-                color: GameConstants.pixelCream,
-                fontWeight: FontWeight.w700,
-                tabularNumbers: true,
+            if (isWin) ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 10,
+                      ),
+                      decoration: GameConstants.hudPixelBoxDecoration(
+                        color: GameConstants.pixelPanelDark,
+                        borderColor: GameConstants.accentColor,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.local_fire_department_rounded,
+                            color: GameConstants.accentColor,
+                            size: 20,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${_game.killCount}',
+                            style: GameConstants.hudTextStyle(
+                              fontSize: 18,
+                              color: GameConstants.pixelWhite,
+                              fontWeight: FontWeight.w900,
+                              tabularNumbers: true,
+                            ),
+                          ),
+                          const Text(
+                            'QUÁI ĐÃ HẠ',
+                            style: TextStyle(
+                              color: Colors.white60,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 10,
+                      ),
+                      decoration: GameConstants.hudPixelBoxDecoration(
+                        color: GameConstants.pixelPanelDark,
+                        borderColor: GameConstants.hudGoldColor,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.monetization_on_rounded,
+                            color: GameConstants.hudGoldColor,
+                            size: 20,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${_game.coinCount}',
+                            style: GameConstants.hudTextStyle(
+                              fontSize: 18,
+                              color: GameConstants.hudGoldColor,
+                              fontWeight: FontWeight.w900,
+                              tabularNumbers: true,
+                            ),
+                          ),
+                          const Text(
+                            'XU ĐÃ NHẶT',
+                            style: TextStyle(
+                              color: Colors.white60,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(height: 18),
+              if (_game.trainingPointsCount > 0) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '+${_game.trainingPointsCount} Điểm Rèn Luyện',
+                  style: GameConstants.hudTextStyle(
+                    fontSize: 12,
+                    color: GameConstants.pixelEmerald,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+            ] else ...[
+              Text(
+                'Điểm: ${_game.score}   •   Tiêu diệt: ${_game.killCount}   •   Xu: ${_game.coinCount}',
+                textAlign: TextAlign.center,
+                style: GameConstants.hudTextStyle(
+                  fontSize: GameConstants.hudModalBodySize,
+                  color: GameConstants.pixelCream,
+                  fontWeight: FontWeight.w700,
+                  tabularNumbers: true,
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
             if (isWin || isLose)
               FutureBuilder<bool>(
                 future: _game.banking,
@@ -1380,116 +1811,388 @@ class _GameScreenState extends State<GameScreen> {
                   ),
                 ),
               ),
-            ValueListenableBuilder<List<RunUpgrade>>(
-              valueListenable: _game.runUpgradesNotifier,
-              builder: (context, upgrades, _) => upgrades.isEmpty
-                  ? const SizedBox.shrink()
-                  : Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Text(
-                        'Thẻ: ${upgrades.map((u) => u.title).join(' • ')}${_game.player?.comboSummary.isNotEmpty == true ? '\nCombo: ${_game.player!.comboSummary}' : ''}',
-                        textAlign: TextAlign.center,
-                        style: GameConstants.hudTextStyle(
-                          fontSize: 12,
-                          color: GameConstants.pixelCyan,
-                        ),
-                      ),
-                    ),
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: SizedBox(
-                    height: GameConstants.hudModalButtonHeight,
-                    child: OutlinedButton(
-                      onPressed: _returnToLobby,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: GameConstants.hudTextPrimaryColor,
-                        backgroundColor: GameConstants.pixelInk,
-                        side: const BorderSide(
-                          color: GameConstants.cardBorderColor,
-                          width: GameConstants.hudBorderWidth,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(
-                            GameConstants.hudCornerRadius,
+            if (!isWin)
+              ValueListenableBuilder<List<RunUpgrade>>(
+                valueListenable: _game.runUpgradesNotifier,
+                builder: (context, upgrades, _) => upgrades.isEmpty
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(
+                          'Thẻ: ${upgrades.map((u) => u.title).join(' • ')}${_game.player?.comboSummary.isNotEmpty == true ? '\nCombo: ${_game.player!.comboSummary}' : ''}',
+                          textAlign: TextAlign.center,
+                          style: GameConstants.hudTextStyle(
+                            fontSize: 12,
+                            color: GameConstants.pixelCyan,
                           ),
                         ),
                       ),
-                      child: Text(
-                        'VỀ SẢNH',
-                        style: GameConstants.hudTextStyle(
-                          fontSize: GameConstants.hudModalBodySize,
-                          color: GameConstants.hudTextPrimaryColor,
-                          fontWeight: FontWeight.w900,
-                        ),
+              ),
+            if (isWin)
+              SizedBox(
+                width: double.infinity,
+                height: GameConstants.hudModalButtonHeight,
+                child: ElevatedButton(
+                  onPressed: () => _returnToLobby(confirm: false),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: GameConstants.hudGoldColor,
+                    foregroundColor: GameConstants.pixelInk,
+                    elevation: 0,
+                    side: const BorderSide(
+                      color: GameConstants.pixelWhite,
+                      width: GameConstants.hudBorderWidth,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(
+                        GameConstants.hudCornerRadius,
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: GameConstants.hudButtonGap),
-                Expanded(
-                  child: SizedBox(
-                    height: GameConstants.hudModalButtonHeight,
-                    child: ElevatedButton(
-                      onPressed: (!isWin && !isLose)
-                          ? _togglePause
-                          : _restartMatch,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: GameConstants.accentColor,
-                        foregroundColor: GameConstants.pixelInk,
-                        elevation: 0,
-                        side: const BorderSide(
-                          color: GameConstants.hudGoldColor,
-                          width: GameConstants.hudBorderWidth,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(
-                            GameConstants.hudCornerRadius,
-                          ),
-                        ),
-                      ),
-                      child: Text(
-                        (!isWin && !isLose) ? 'TIẾP TỤC' : 'CHƠI LẠI',
-                        style: GameConstants.hudTextStyle(
-                          fontSize: GameConstants.hudModalBodySize,
-                          color: GameConstants.pixelInk,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
+                  child: Text(
+                    'VỀ SẢNH',
+                    style: GameConstants.hudTextStyle(
+                      fontSize: GameConstants.hudModalBodySize,
+                      color: GameConstants.pixelInk,
+                      fontWeight: FontWeight.w900,
                     ),
                   ),
                 ),
-              ],
-            ),
-            if (!isWin && !isLose)
+              )
+            else
               Row(
                 children: [
                   Expanded(
-                    child: TextButton.icon(
-                      key: const Key('pause_help_button'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: GameConstants.pixelCyan,
+                    child: SizedBox(
+                      height: GameConstants.hudModalButtonHeight,
+                      child: OutlinedButton(
+                        onPressed: _returnToLobby,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: GameConstants.hudTextPrimaryColor,
+                          backgroundColor: GameConstants.pixelInk,
+                          side: const BorderSide(
+                            color: GameConstants.cardBorderColor,
+                            width: GameConstants.hudBorderWidth,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(
+                              GameConstants.hudCornerRadius,
+                            ),
+                          ),
+                        ),
+                        child: Text(
+                          'VỀ SẢNH',
+                          style: GameConstants.hudTextStyle(
+                            fontSize: GameConstants.hudModalBodySize,
+                            color: GameConstants.hudTextPrimaryColor,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
                       ),
-                      onPressed: () => _openGameDialog(help: true),
-                      icon: const Icon(Icons.help_outline_rounded),
-                      label: const Text('Xem hướng dẫn chơi'),
                     ),
                   ),
+                  const SizedBox(width: GameConstants.hudButtonGap),
                   Expanded(
-                    child: TextButton.icon(
-                      key: const Key('pause_settings_button'),
-                      onPressed: _openGameDialog,
-                      style: TextButton.styleFrom(
-                        foregroundColor: GameConstants.pixelCyan,
+                    child: SizedBox(
+                      height: GameConstants.hudModalButtonHeight,
+                      child: ElevatedButton(
+                        onPressed: (!isWin && !isLose)
+                            ? _togglePause
+                            : _restartMatch,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: GameConstants.accentColor,
+                          foregroundColor: GameConstants.pixelInk,
+                          elevation: 0,
+                          side: const BorderSide(
+                            color: GameConstants.hudGoldColor,
+                            width: GameConstants.hudBorderWidth,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(
+                              GameConstants.hudCornerRadius,
+                            ),
+                          ),
+                        ),
+                        child: Text(
+                          (!isWin && !isLose) ? 'TIẾP TỤC' : 'CHƠI LẠI',
+                          style: GameConstants.hudTextStyle(
+                            fontSize: GameConstants.hudModalBodySize,
+                            color: GameConstants.pixelInk,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
                       ),
-                      icon: const Icon(Icons.settings_rounded),
-                      label: const Text('Cài đặt'),
                     ),
                   ),
                 ],
               ),
+            if (!isWin && !isLose)
+              TextButton.icon(
+                key: const Key('pause_settings_button'),
+                onPressed: _openGameDialog,
+                style: TextButton.styleFrom(
+                  foregroundColor: GameConstants.pixelCyan,
+                ),
+                icon: const Icon(Icons.settings_rounded),
+                label: const Text('Cài đặt'),
+              ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Khung hội thoại RPG ngắn phía dưới màn hình khi Boss xuất hiện.
+class _BossDialogueOverlay extends StatefulWidget {
+  final PlayerClassInfo playerClass;
+  final StageInfo stage;
+  final VoidCallback onFinished;
+
+  const _BossDialogueOverlay({
+    required this.playerClass,
+    required this.stage,
+    required this.onFinished,
+  });
+
+  @override
+  State<_BossDialogueOverlay> createState() => _BossDialogueOverlayState();
+}
+
+class _BossDialogueOverlayState extends State<_BossDialogueOverlay> {
+  int _index = 0;
+  int _visibleChars = 0;
+  Timer? _typingTimer;
+
+  List<BossDialogueLine> get _lines => widget.stage.bossDialogues;
+  BossDialogueLine get _current => _lines[_index];
+  bool get _isLineComplete => _visibleChars >= _current.text.length;
+
+  @override
+  void initState() {
+    super.initState();
+    _startTyping();
+  }
+
+  void _startTyping() {
+    _typingTimer?.cancel();
+    _visibleChars = 0;
+    _typingTimer = Timer.periodic(const Duration(milliseconds: 22), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_visibleChars < _current.text.length) {
+        setState(() {
+          _visibleChars += 2;
+          if (_visibleChars > _current.text.length) {
+            _visibleChars = _current.text.length;
+          }
+        });
+      } else {
+        timer.cancel();
+      }
+    });
+  }
+
+  void _advance() {
+    if (!_isLineComplete) {
+      _typingTimer?.cancel();
+      setState(() => _visibleChars = _current.text.length);
+      return;
+    }
+    if (_index + 1 < _lines.length) {
+      setState(() => _index++);
+      _startTyping();
+    } else {
+      _typingTimer?.cancel();
+      widget.onFinished();
+    }
+  }
+
+  @override
+  void dispose() {
+    _typingTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_lines.isEmpty) return const SizedBox.shrink();
+    final line = _current;
+    final isBoss = line.isBoss;
+    final speakerName = isBoss
+        ? widget.stage.bossName.toUpperCase()
+        : widget.playerClass.name.toUpperCase();
+    final accent = isBoss
+        ? GameConstants.hudDangerColor
+        : widget.playerClass.themeColor;
+    final shownText = line.text.substring(
+      0,
+      _visibleChars.clamp(0, line.text.length),
+    );
+
+    return GestureDetector(
+      key: const Key('boss_dialogue_overlay'),
+      behavior: HitTestBehavior.opaque,
+      onTap: _advance,
+      child: ColoredBox(
+        color: Colors.black.withValues(alpha: 0.62),
+        child: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 740),
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+                  decoration: GameConstants.hudPixelBoxDecoration(
+                    color: GameConstants.pixelInk.withValues(alpha: 0.96),
+                    borderColor: accent,
+                    borderWidth: 2.6,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      // Chân dung Sinh viên (bên trái)
+                      AnimatedOpacity(
+                        duration: const Duration(milliseconds: 160),
+                        opacity: isBoss ? 0.35 : 1.0,
+                        child: Container(
+                          width: 84,
+                          height: 84,
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: GameConstants.pixelPanelDark,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: !isBoss
+                                  ? widget.playerClass.themeColor
+                                  : GameConstants.cardBorderColor,
+                              width: !isBoss ? 2.6 : 1.2,
+                            ),
+                          ),
+                          child: Image.asset(
+                            widget.playerClass.spriteAssetPath,
+                            fit: BoxFit.contain,
+                            filterQuality: FilterQuality.none,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      // Nội dung đối thoại ở giữa (chữ to, rõ nét)
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    speakerName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GameConstants.hudTextStyle(
+                                      fontSize: 16,
+                                      color: accent,
+                                      fontWeight: FontWeight.w900,
+                                      letterSpacing: 0.6,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                InkWell(
+                                  key: const Key('boss_dialogue_skip'),
+                                  onTap: () {
+                                    _typingTimer?.cancel();
+                                    widget.onFinished();
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white10,
+                                      borderRadius: BorderRadius.circular(5),
+                                      border: Border.all(color: Colors.white30),
+                                    ),
+                                    child: const Text(
+                                      'Bỏ qua',
+                                      style: TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: 74),
+                              child: Text(
+                                shownText,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 17.0,
+                                  height: 1.4,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Align(
+                              alignment: Alignment.bottomRight,
+                              child: Text(
+                                _isLineComplete
+                                    ? (_index + 1 < _lines.length
+                                          ? 'Chạm để tiếp tục ▶'
+                                          : 'Chạm để chiến đấu ⚔')
+                                    : 'Chạm để hiện hết…',
+                                style: TextStyle(
+                                  color: accent.withValues(alpha: 0.95),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      // Chân dung Boss (bên phải)
+                      AnimatedOpacity(
+                        duration: const Duration(milliseconds: 160),
+                        opacity: isBoss ? 1.0 : 0.35,
+                        child: Container(
+                          width: 84,
+                          height: 84,
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: GameConstants.pixelPanelDark,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: isBoss
+                                  ? GameConstants.hudDangerColor
+                                  : GameConstants.cardBorderColor,
+                              width: isBoss ? 2.6 : 1.2,
+                            ),
+                          ),
+                          child: Image.asset(
+                            widget.stage.bossAssetPath,
+                            fit: BoxFit.contain,
+                            filterQuality: FilterQuality.none,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

@@ -10,8 +10,7 @@ enum TouchControl {
   move('Di chuyển', 124),
   shoot('Bắn', 104),
   skill('Kỹ năng', 64),
-  dash('Lướt', 74),
-  weapon('Đổi vũ khí', 66);
+  dash('Lướt', 74);
 
   final String title;
   final double baseSize;
@@ -32,13 +31,12 @@ class ControlSettingsService extends ChangeNotifier {
   static void useForTesting(ControlSettingsService value) => _instance = value;
   static const storageKey = 'huit_controls_v1';
   static const minScale = .75, maxScale = 1.35;
-  bool _autoAim = true;
   bool _ready = false;
   final Map<TouchControl, ControlPlacement> _layout = {};
   Future<void>? _initialization;
   SharedPreferences? _prefs;
   Future<bool> _writes = Future.value(true);
-  bool get autoAimEnabled => _autoAim;
+  bool get autoAimEnabled => true;
   Map<TouchControl, ControlPlacement> get layout => Map.unmodifiable(_layout);
   Future<void> init() =>
       _ready ? Future.value() : (_initialization ??= _load());
@@ -51,7 +49,6 @@ class ControlSettingsService extends ChangeNotifier {
       if (raw == null) return;
       final data = jsonDecode(raw);
       if (data is! Map) return;
-      _autoAim = data['auto'] is bool ? data['auto'] as bool : true;
       final saved = data['layout'];
       if (saved is Map) {
         for (final id in TouchControl.values) {
@@ -79,14 +76,6 @@ class ControlSettingsService extends ChangeNotifier {
     }
   }
 
-  Future<bool> setAutoAim(bool enabled) async {
-    await init();
-    if (_autoAim == enabled) return true;
-    _autoAim = enabled;
-    notifyListeners();
-    return _save();
-  }
-
   Future<bool> saveLayout(Map<TouchControl, ControlPlacement> layout) async {
     await init();
     _layout
@@ -98,7 +87,6 @@ class ControlSettingsService extends ChangeNotifier {
 
   Future<bool> _save() {
     final value = jsonEncode({
-      'auto': _autoAim,
       'layout': {for (final e in _layout.entries) e.key.name: e.value.toJson()},
     });
     // Ghi theo thứ tự, không ghi trong update/render hoặc mỗi lần kéo tay.
@@ -136,12 +124,12 @@ class ControlSettingsService extends ChangeNotifier {
         side,
       );
     }
+    // Bố cục cánh cung kiểu MOBA (Liên Quân): Bắn góc dưới phải, Lướt (Skill 1) bên trái, Kỹ năng (Skill 2) phía trên giữa
     final (left, bottom) = switch (id) {
       TouchControl.move => (22.0, 18.0),
-      TouchControl.dash => (size.width - 96, 18.0),
-      TouchControl.weapon => (size.width - 92, 102.0),
-      TouchControl.shoot => (size.width - 212, 20.0),
-      TouchControl.skill => (size.width - 284, 32.0),
+      TouchControl.shoot => (size.width - 122, 12.0),
+      TouchControl.dash => (size.width - 220, 16.0),
+      TouchControl.skill => (size.width - 178, 118.0),
     };
     return Rect.fromLTWH(
       left.clamp(area.left, area.right - side),

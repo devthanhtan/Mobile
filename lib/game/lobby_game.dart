@@ -12,6 +12,7 @@ import '../constants.dart';
 import '../components/honor_aura.dart';
 import '../services/adventure_service.dart';
 import '../models/player_class.dart';
+import '../models/weapon_config.dart';
 import '../services/audio_settings_service.dart';
 
 /// Mục tiêu tương tác gần người chơi trong sảnh chờ
@@ -540,18 +541,33 @@ class LobbyPlayerComponent extends PositionComponent
       _bodyAnim!.animation = nextAnim;
     }
 
+    final weaponKind = hero.primaryWeapon.kind;
+    final (longSide, gripX, gripY) = switch (weaponKind) {
+      WeaponKind.pen => (48.0, 0.22, 0.72),
+      WeaponKind.boba => (42.0, 0.40, 0.72),
+      WeaponKind.usb => (36.0, 0.30, 0.65),
+      _ => (42.0, 0.25, 0.72),
+    };
+    final srcW = weaponImage.width.toDouble();
+    final srcH = weaponImage.height.toDouble();
+    final scale = longSide / math.max(srcW, srcH);
+    final weaponSize = Vector2(srcW * scale, srcH * scale);
+
     if (_weaponSprite == null) {
       _weaponSprite = SpriteComponent(
         sprite: Sprite(weaponImage),
-        size: Vector2.all(LobbyGame.lobbyWeaponSize),
-        anchor: Anchor.center,
-        position: Vector2(size.x * 0.85, size.y * 0.56),
+        size: weaponSize,
+        anchor: Anchor(gripX, gripY),
+        position: Vector2(size.x * 0.5 + 8.0, size.y * 0.5 + 10.0),
         paint: Paint()..filterQuality = FilterQuality.none,
         priority: 11,
       );
       add(_weaponSprite!);
     } else {
-      _weaponSprite!.sprite = Sprite(weaponImage);
+      _weaponSprite!
+        ..sprite = Sprite(weaponImage)
+        ..size.setFrom(weaponSize)
+        ..anchor = Anchor(gripX, gripY);
     }
   }
 
@@ -630,15 +646,11 @@ class LobbyPlayerComponent extends PositionComponent
 
     if (isDashing) {
       _dashTimer -= dt;
-      position.add(_facingDir * speed * 2.6 * dt);
+      game.movePlayerWithCollision(position, _facingDir * speed * 2.6 * dt);
     } else if (isMoving) {
-      position.add(_moveDir * speed * dt);
+      game.movePlayerWithCollision(position, _moveDir * speed * dt);
       _walkTime += dt;
     }
-
-    // Giới hạn đi trong sàn phòng chờ an toàn
-    position.x = position.x.clamp(95.0, LobbyGame.roomWidth - 95.0);
-    position.y = position.y.clamp(210.0, LobbyGame.roomHeight - 64.0);
 
     // Sắp xếp độ sâu theo trục Y để đi trước/sau đồng đội tự nhiên
     final nextPriority = position.y.round();
@@ -663,18 +675,21 @@ class LobbyPlayerComponent extends PositionComponent
       }
     }
 
-    // Vũ khí xoay nhẹ quanh tay nhân vật
+    // Đồng bộ vị trí cầm vũ khí ngoài Sảnh giống hệt trong trận và luôn nằm trên lớp thân nhân vật
     if (_weaponSprite != null) {
+      final faceSign = (_bodyAnim?.scale.x ?? 1.0) < 0 ? -1.0 : 1.0;
       final aimAngle = math.atan2(_facingDir.y, _facingDir.x);
-      final walkBob = isMoving ? math.sin(_walkTime * 14.0) * 1.6 : 0.0;
+      final walkBob = isMoving ? math.sin(_walkTime * 14.0) * 1.4 : 0.0;
       _weaponSprite!.position.setValues(
-        size.x / 2 + _facingDir.x * 24.0,
-        size.y / 2 + 2.0 + _facingDir.y * 24.0 + walkBob,
+        size.x * 0.5 + faceSign * 10.0 + _facingDir.x * 4.5,
+        size.y * 0.5 + 9.0 + _facingDir.y * 4.5 + walkBob,
       );
       _weaponSprite!.angle = aimAngle;
-      final weaponFlipY = _facingDir.x < 0 ? -1.0 : 1.0;
-      if (_weaponSprite!.scale.y != weaponFlipY) {
-        _weaponSprite!.scale.y = weaponFlipY;
+      if (_weaponSprite!.scale.y != faceSign) {
+        _weaponSprite!.scale.y = faceSign;
+      }
+      if (_weaponSprite!.priority != 11) {
+        _weaponSprite!.priority = 11;
       }
     }
   }
@@ -691,13 +706,85 @@ class LobbyGame extends FlameGame with KeyboardEvents {
 
   static final Vector2 portalPosition = Vector2(640.0, 222.0);
 
-  /// Vị trí NPC Trung tâm Hỗ trợ Sinh viên tại quầy bên phải sảnh HUIT
-  static final Vector2 shopNpcPosition = Vector2(985.0, 345.0);
+  /// Vị trí NPC Trung tâm Hỗ trợ Sinh viên đứng bên trong quầy bên phải sảnh HUIT
+  static final Vector2 shopNpcPosition = Vector2(1132.0, 368.0);
+
+  /// Điểm đứng phía trước quầy Hỗ trợ Sinh viên (bên ngoài quầy) để giao dịch
+  static final Vector2 shopCounterSpot = Vector2(1132.0, 504.0);
+
+  /// Vùng tương tác phía trước quầy để người chơi đứng ngoài quầy vẫn gọi được NPC
+  static const Rect shopCounterInteractRect = Rect.fromLTRB(
+    955.0,
+    460.0,
+    1265.0,
+    568.0,
+  );
+
+  /// Các vật cản thật trên nền sảnh (tường, cột, 6 bàn học bên trái, quầy & kệ sách bên phải)
+  static const List<Rect> obstacles = [
+    // Tường trên bên trái và cột trắng góc trái cổng
+    Rect.fromLTRB(0.0, 0.0, 428.0, 200.0),
+    // Hai cột đá nhỏ hai bên bục cổng
+    Rect.fromLTRB(472.0, 120.0, 516.0, 206.0),
+    Rect.fromLTRB(764.0, 120.0, 808.0, 206.0),
+    // Tường trên bên phải, cột dọc và 3 tủ sách phía sau quầy
+    Rect.fromLTRB(896.0, 0.0, 942.0, 326.0),
+    Rect.fromLTRB(942.0, 0.0, 1280.0, 344.0),
+    // Chậu cây, 2 ghế chờ bên trái quầy và toàn bộ quầy Hỗ trợ SV chữ L (chặn đi vào trong quầy)
+    Rect.fromLTRB(942.0, 286.0, 1028.0, 476.0),
+    Rect.fromLTRB(980.0, 344.0, 1280.0, 476.0),
+    // Dãy bàn học sát mép trái
+    Rect.fromLTRB(0.0, 260.0, 48.0, 544.0),
+    // Cột bàn học thứ 2 (3 hàng)
+    Rect.fromLTRB(84.0, 262.0, 174.0, 348.0),
+    Rect.fromLTRB(84.0, 358.0, 174.0, 444.0),
+    Rect.fromLTRB(84.0, 454.0, 174.0, 542.0),
+    // Cột bàn học thứ 3 (3 hàng)
+    Rect.fromLTRB(256.0, 262.0, 346.0, 348.0),
+    Rect.fromLTRB(256.0, 358.0, 346.0, 444.0),
+    Rect.fromLTRB(256.0, 454.0, 346.0, 542.0),
+  ];
+
   static final Map<PlayerClassType, Vector2> heroSpotPositions = {
     PlayerClassType.it: Vector2(465.0, 415.0),
-    PlayerClassType.food: Vector2(285.0, 515.0),
-    PlayerClassType.eco: Vector2(965.0, 455.0),
+    PlayerClassType.food: Vector2(465.0, 555.0),
+    PlayerClassType.eco: Vector2(820.0, 470.0),
   };
+
+  /// Kiểm tra điểm chân nhân vật (x, footY) có chạm vật cản trong sảnh không
+  bool isBlocked(double x, double footY, {double radius = 16.0}) {
+    for (final rect in obstacles) {
+      if (x > rect.left - radius &&
+          x < rect.right + radius &&
+          footY > rect.top - radius * 0.65 &&
+          footY < rect.bottom + radius * 0.5) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Di chuyển nhân vật trượt mượt theo từng trục X/Y để không đi xuyên tường, bàn, quầy
+  void movePlayerWithCollision(Vector2 pos, Vector2 delta) {
+    const double footOffsetY = 20.0;
+    const double minX = 56.0;
+    const double maxX = roomWidth - 56.0;
+    const double minY = 198.0;
+    const double maxY = roomHeight - 52.0;
+
+    if (delta.x != 0) {
+      final nextX = (pos.x + delta.x).clamp(minX, maxX).toDouble();
+      if (!isBlocked(nextX, pos.y + footOffsetY)) {
+        pos.x = nextX;
+      }
+    }
+    if (delta.y != 0) {
+      final nextY = (pos.y + delta.y).clamp(minY, maxY).toDouble();
+      if (!isBlocked(pos.x, nextY + footOffsetY)) {
+        pos.y = nextY;
+      }
+    }
+  }
 
   PlayerClassInfo selectedClass;
   final VoidCallback? onPortalEntered;
@@ -961,9 +1048,10 @@ class LobbyGame extends FlameGame with KeyboardEvents {
       }
     }
 
-    // Kiểm tra khoảng cách tới NPC Trung tâm Hỗ trợ Sinh viên
-    final distToShopNpc = activePlayer.position.distanceTo(shopNpcPosition);
-    final nearShopNpc = distToShopNpc <= 92.0;
+    // Kiểm tra người chơi đã tới phía trước quầy Trung tâm Hỗ trợ Sinh viên chưa
+    final nearShopNpc = shopCounterInteractRect.contains(
+      Offset(activePlayer.position.x, activePlayer.position.y),
+    );
     _shopNpc?.isHighlighted = nearShopNpc;
     if (nearShopNpc && !nextTarget.isPortal) {
       nextTarget = LobbyInteractionTarget.shopNpc;
@@ -1072,12 +1160,30 @@ class _ShopNpcComponent extends PositionComponent
     ..strokeWidth = 2.5
     ..color = GameConstants.pixelGold;
 
+  final Paint _plaqueBgPaint = Paint()..color = GameConstants.hudSurfaceColor;
+  final Paint _plaqueBorderPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.8;
+  late final TextPainter _labelPainter;
+
   _ShopNpcComponent({required super.position})
     : super(
         size: Vector2.all(LobbyGame.lobbyCharacterSize),
         anchor: Anchor.center,
-        priority: 6,
-      );
+        priority: 368,
+      ) {
+    _labelPainter = TextPainter(
+      text: TextSpan(
+        text: 'HỖ TRỢ SV',
+        style: GameConstants.hudTextStyle(
+          fontSize: 10.0,
+          color: GameConstants.pixelGold,
+          fontWeight: FontWeight.w900,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+  }
 
   @override
   FutureOr<void> onLoad() async {
@@ -1124,5 +1230,29 @@ class _ShopNpcComponent extends PositionComponent
         _ringPaint,
       );
     }
+    // Bảng tên quầy nhỏ phía trên đầu NPC
+    final plaqueW = _labelPainter.width + 12;
+    final plaqueH = _labelPainter.height + 6;
+    final plaqueRect = Rect.fromCenter(
+      center: Offset(size.x * 0.5, -6),
+      width: plaqueW,
+      height: plaqueH,
+    );
+    final rrect = RRect.fromRectAndRadius(
+      plaqueRect,
+      const Radius.circular(GameConstants.hudCornerRadius),
+    );
+    canvas.drawRRect(rrect, _plaqueBgPaint);
+    _plaqueBorderPaint.color = isHighlighted
+        ? GameConstants.pixelGold
+        : GameConstants.pixelCyan;
+    canvas.drawRRect(rrect, _plaqueBorderPaint);
+    _labelPainter.paint(
+      canvas,
+      Offset(
+        plaqueRect.left + (plaqueW - _labelPainter.width) / 2,
+        plaqueRect.top + (plaqueH - _labelPainter.height) / 2,
+      ),
+    );
   }
 }

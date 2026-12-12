@@ -224,27 +224,58 @@ class BulletComponent extends PositionComponent
     removeFromParent();
   }
 
-  /// Xử lý trúng mục tiêu (hồi máu trà sữa, bong bóng nổ, hoặc nảy tiếp nếu là USB còn lượt nảy)
+  /// Xử lý trúng mục tiêu (hồi máu + nổ bong bóng làm chậm trà sữa, xuyên tia điện bút bi, hoặc nảy truy đuổi USB)
   void applyHitFeedbackAndConsumeOrBounce({
     required double hitX,
     required double hitY,
     EnemyComponent? hitEnemy,
   }) {
-    if (slowOnHit && hitEnemy != null) hitEnemy.slowFor(1);
+    if (slowOnHit && hitEnemy != null) {
+      hitEnemy.slowFor(1.5);
+    }
     if (healOnHit > 0) {
-      game.player?.healFromProjectile(healOnHit);
+      final p = game.player;
+      if (p != null) {
+        final before = p.currentHp;
+        p.healFromProjectile(healOnHit);
+        if (p.currentHp > before) {
+          game.spawnHitParticles(
+            x: p.position.x,
+            y: p.position.y - 8,
+            color: GameConstants.pixelEmerald,
+            count: 3,
+            speed: 55.0,
+            size: 4.5,
+            life: 0.35,
+            isBubble: true,
+          );
+        }
+      }
     }
     if (bubbleOnHit) {
+      // Nổ bong bóng trà sữa + sát thương lan nhẹ 42px quanh điểm vỡ
       game.spawnHitParticles(
         x: hitX,
         y: hitY,
         color: secondaryColor,
-        count: 5,
-        speed: 85.0,
-        size: 5.5,
-        life: 0.34,
+        count: 7,
+        speed: 98.0,
+        size: 6.0,
+        life: 0.38,
         isBubble: true,
       );
+      const splashRadiusSq = 42.0 * 42.0;
+      for (final e in game.enemies) {
+        if (e == hitEnemy || e.isDead || e.isVanishing || !e.isMounted) {
+          continue;
+        }
+        final dx = e.position.x - hitX;
+        final dy = e.position.y - hitY;
+        if (dx * dx + dy * dy <= splashRadiusSq) {
+          e.slowFor(1.2);
+          e.takeDamage(6.0, direction, knockbackDistance: 4.0);
+        }
+      }
     }
 
     if (remainingPierces > 0 && hitEnemy != null) {
@@ -252,9 +283,19 @@ class BulletComponent extends PositionComponent
       position.setValues(hitX, hitY);
       _lastHitEnemy = hitEnemy;
       healOnHit = 0;
+      // Tóe tia điện xanh cyan khi đạn Bút Bi xuyên qua mục tiêu
+      game.spawnHitParticles(
+        x: hitX,
+        y: hitY,
+        color: color,
+        count: 4,
+        speed: 135.0,
+        size: 3.5,
+        life: 0.22,
+      );
       return;
     }
-    // USB phi tiêu: nếu còn lượt nảy và vừa trúng quái, nảy sang hướng khác và gây sát thương tiếp
+    // USB phi tiêu: nếu còn lượt nảy và vừa trúng quái, tự đổi hướng truy đuổi quái gần nhất
     if (remainingBounces > 0 && hitEnemy != null) {
       _attenuateBounce();
       _lastHitEnemy = hitEnemy;
@@ -276,7 +317,7 @@ class BulletComponent extends PositionComponent
       }
       if (seekOnBounce) {
         EnemyComponent? nearest;
-        var best = 240.0 * 240;
+        var best = 280.0 * 280.0;
         for (final e in game.enemies) {
           if (e == hitEnemy || e.isDead || e.isVanishing || !e.isMounted) {
             continue;
@@ -305,9 +346,9 @@ class BulletComponent extends PositionComponent
         x: hitX,
         y: hitY,
         color: color,
-        count: 4,
-        speed: 115.0,
-        size: 3.5,
+        count: 6,
+        speed: 135.0,
+        size: 4.0,
       );
       return;
     }
@@ -361,81 +402,97 @@ class BulletComponent extends PositionComponent
 
     switch (visualStyle) {
       case BulletVisualStyle.penInk:
-        // Đạn mực 3 frame + vệt xanh ngắn phía sau
-        final frame = (_animTime * 18.0).floor() % 3;
-        final tailLen = 9.0 + frame * 3.0;
+        // Tia mực điện xanh cyan dài sắc nét (đạn xuyên tốc độ cao của SV CNTT)
+        final frame = (_animTime * 22.0).floor() % 3;
+        final tailLen = 18.0 + frame * 4.0;
         final tailEnd = Offset(
           center.dx - direction.x * tailLen,
           center.dy - direction.y * tailLen,
         );
-        canvas.drawLine(center, tailEnd, _trailPaint);
-        canvas.drawCircle(center, radius * 0.95, _outerGlowPaint);
-        canvas.drawCircle(center, radius * (0.62 + frame * 0.06), _bodyPaint);
-        canvas.drawCircle(center, radius * 0.32, _corePaint);
+        final tipEnd = Offset(
+          center.dx + direction.x * (radius * 0.9),
+          center.dy + direction.y * (radius * 0.9),
+        );
+        _trailPaint
+          ..color = color.withValues(alpha: 0.45)
+          ..strokeWidth = 7.5;
+        canvas.drawLine(tailEnd, tipEnd, _trailPaint);
+        _trailPaint
+          ..color = color
+          ..strokeWidth = 4.2;
+        canvas.drawLine(tailEnd, tipEnd, _trailPaint);
+        _trailPaint
+          ..color = GameConstants.pixelWhite
+          ..strokeWidth = 1.8;
+        canvas.drawLine(center, tipEnd, _trailPaint);
+        canvas.drawCircle(tipEnd, radius * 0.52, _corePaint);
         break;
 
       case BulletVisualStyle.usbShuriken:
-        // USB xoay 4 frame (0, 90, 180, 270 độ) sắc nét kiểu pixel shuriken
-        final frame = (_animTime * 20.0).floor() % 4;
-        final r = radius * 0.85;
+        // USB phi tiêu vàng kim xoay tốc độ cao + vệt đuôi sáng vàng dài
+        final tailEnd = Offset(
+          center.dx - direction.x * 16.0,
+          center.dy - direction.y * 16.0,
+        );
+        _trailPaint
+          ..color = color.withValues(alpha: 0.52)
+          ..strokeWidth = 4.5;
+        canvas.drawLine(tailEnd, center, _trailPaint);
+        final angle = _animTime * 22.0;
+        final r = radius * 0.92;
         canvas.save();
         canvas.translate(center.dx, center.dy);
-        canvas.rotate(frame * (math.pi * 0.5));
+        canvas.rotate(angle);
         canvas.drawRect(
           Rect.fromCenter(
             center: Offset.zero,
-            width: r * 1.9,
-            height: r * 0.75,
+            width: r * 2.0,
+            height: r * 0.72,
           ),
           _outlinePaint,
         );
         canvas.drawRect(
           Rect.fromCenter(
             center: Offset.zero,
-            width: r * 0.75,
-            height: r * 1.9,
+            width: r * 0.72,
+            height: r * 2.0,
           ),
           _outlinePaint,
         );
         canvas.drawRect(
           Rect.fromCenter(
             center: Offset.zero,
-            width: r * 1.6,
-            height: r * 0.52,
+            width: r * 1.72,
+            height: r * 0.48,
           ),
           _bodyPaint,
         );
         canvas.drawRect(
           Rect.fromCenter(
             center: Offset.zero,
-            width: r * 0.52,
-            height: r * 1.6,
+            width: r * 0.48,
+            height: r * 1.72,
           ),
           _bodyPaint,
         );
-        canvas.drawRect(
-          Rect.fromCenter(
-            center: Offset.zero,
-            width: r * 0.45,
-            height: r * 0.45,
-          ),
-          _corePaint,
-        );
+        canvas.drawCircle(Offset.zero, r * 0.34, _corePaint);
         canvas.restore();
         break;
 
       case BulletVisualStyle.bobaPearl:
-        // Đạn trân châu nảy nhẹ lên xuống + ánh kem bóng
-        final bounceDy = math.sin(_animTime * 22.0) * 2.2;
+        // Hạt trân châu tròn to nảy nhẹ + hào quang xanh matcha + ánh kem bóng
+        final bounceDy = math.sin(_animTime * 20.0) * 2.4;
         final pearlCenter = Offset(center.dx, center.dy + bounceDy);
-        canvas.drawCircle(pearlCenter, radius * 0.85, _outlinePaint);
-        canvas.drawCircle(pearlCenter, radius * 0.70, _bodyPaint);
+        _outerGlowPaint.color = secondaryColor.withValues(alpha: 0.38);
+        canvas.drawCircle(pearlCenter, radius * 1.08, _outerGlowPaint);
+        canvas.drawCircle(pearlCenter, radius * 0.86, _outlinePaint);
+        canvas.drawCircle(pearlCenter, radius * 0.72, _bodyPaint);
         canvas.drawCircle(
           Offset(
-            pearlCenter.dx - radius * 0.22,
-            pearlCenter.dy - radius * 0.22,
+            pearlCenter.dx - radius * 0.24,
+            pearlCenter.dy - radius * 0.24,
           ),
-          radius * 0.24,
+          radius * 0.26,
           _corePaint,
         );
         break;

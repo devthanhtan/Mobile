@@ -28,28 +28,28 @@ void main() {
   });
 
   test(
-    'Control layout and aim mode survive reload; rapid writes keep last choice',
+    'Control layout survives reload and auto-aim stays enabled by default',
     () async {
       final settings = ControlSettingsService.instance;
-      await settings.saveLayout({
-        TouchControl.move: const ControlPlacement(.12, .8, 1.2),
-      });
       final writes = [
-        settings.setAutoAim(false),
-        settings.setAutoAim(true),
-        settings.setAutoAim(false),
+        settings.saveLayout({
+          TouchControl.move: const ControlPlacement(.18, .75, 1.0),
+        }),
+        settings.saveLayout({
+          TouchControl.move: const ControlPlacement(.12, .8, 1.2),
+        }),
       ];
       expect(await Future.wait(writes), everyElement(isTrue));
       final restored = ControlSettingsService();
       await restored.init();
-      expect(restored.autoAimEnabled, isFalse);
+      expect(restored.autoAimEnabled, isTrue);
       expect(restored.layout[TouchControl.move]!.scale, 1.2);
       expect(restored.layout[TouchControl.move]!.x, .12);
       await restored.saveLayout({});
       final reset = ControlSettingsService();
       await reset.init();
       expect(reset.layout, isEmpty);
-      expect(reset.autoAimEnabled, isFalse);
+      expect(reset.autoAimEnabled, isTrue);
     },
   );
 
@@ -106,8 +106,8 @@ void main() {
       );
       await ready(tester, game);
       final shots = game.activeBullets.where((b) => !b.isEnemyBullet).toList();
-      expect(shots.length, 3);
-      expect(shots.where((b) => b.healOnHit > 0).length, 1);
+      expect(shots.length, 5);
+      expect(shots.where((b) => b.healOnHit > 0).length, 3);
       for (final shot in shots) {
         shot.applyHitFeedbackAndConsumeOrBounce(
           hitX: p.position.x + 30,
@@ -198,7 +198,7 @@ void main() {
   );
 
   testWidgets(
-    'Manual mode never locks to nearby enemies; auto mode tracks them only while holding fire',
+    'Auto-aim is always enabled and tracks nearby enemies while holding fire',
     (tester) async {
       final game = await mountCombat(tester, hud: true);
       final p = game.player!;
@@ -210,21 +210,7 @@ void main() {
         await game.world.add(enemy);
         await game.ready();
       });
-      await tester.runAsync(
-        () => ControlSettingsService.instance.setAutoAim(false),
-      );
-      p.setMoveDirection(Vector2(1, 0));
-      p.setMoveDirection(Vector2.zero());
-      p.setShooting(true);
-      p.update(.02);
-      expect(p.weaponMuzzlePosition.x, greaterThan(p.position.x + 5));
-      p.setShooting(true, aimDirection: Vector2(-1, 0));
-      p.update(.1);
-      expect(p.weaponMuzzlePosition.x, lessThan(p.position.x - 5));
-      p.setShooting(false);
-      await tester.runAsync(
-        () => ControlSettingsService.instance.setAutoAim(true),
-      );
+      expect(ControlSettingsService.instance.autoAimEnabled, isTrue);
       p.setShooting(true);
       p.update(.2);
       expect(p.weaponMuzzlePosition.y, lessThan(p.position.y - 5));
@@ -309,14 +295,15 @@ void main() {
     (tester) async {
       final game = await mountCombat(tester, hud: true);
       game.resumeEngine();
-      await tester.tap(find.byKey(const Key('auto_aim_button')));
-      await tester.pump();
-      expect(ControlSettingsService.instance.autoAimEnabled, isFalse);
+      expect(find.byKey(const Key('auto_aim_button')), findsNothing);
+      expect(ControlSettingsService.instance.autoAimEnabled, isTrue);
       expect(
         tester.widget<ShootButton>(find.byType(ShootButton)).manualAim,
-        isTrue,
+        isFalse,
       );
-      await tester.tap(find.byKey(const Key('game_audio_settings_button')));
+      await tester.tap(find.byKey(const Key('game_pause_button')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('pause_settings_button')));
       await tester.pumpAndSettle();
       expect(game.paused, isTrue);
       await tester.tap(find.byKey(const Key('settings_tab_1')));
@@ -333,6 +320,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(game.paused, isTrue);
       await tester.tap(find.byKey(const Key('close_audio_settings_button')));
+      await tester.pump();
+      await tester.tap(find.text('TIẾP TỤC'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       expect(game.paused, isFalse);

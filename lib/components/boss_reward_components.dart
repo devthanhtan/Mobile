@@ -80,11 +80,13 @@ class BossBackpackComponent extends PositionComponent
   }
 }
 
-/// Cổng dịch chuyển nhấp nháy xuất hiện sau khi mở Balo Boss để quay về Sảnh chờ.
+/// Cổng dịch chuyển xuất hiện từ từ ở giữa bản đồ sau khi mở Balo Boss để quay về Sảnh chờ.
 class ReturnPortalComponent extends PositionComponent
     with HasGameReference<HuitDeadlineGame> {
   SpriteAnimationComponent? _portalAnim;
   double _blinkTime = 0.0;
+  double _spawnProgress = 0.0;
+  static const double _spawnDuration = 1.15;
   bool _triggered = false;
   bool _readyToEnter = false;
   static const double _enterRadiusSq = 58.0 * 58.0;
@@ -94,9 +96,12 @@ class ReturnPortalComponent extends PositionComponent
     ..style = PaintingStyle.stroke
     ..strokeWidth = 3.0
     ..color = GameConstants.pixelCyan;
+  static final Paint _glowFillPaint = Paint();
 
   ReturnPortalComponent({required super.position})
-    : super(size: Vector2.all(84.0), anchor: Anchor.center, priority: 8);
+    : super(size: Vector2.all(88.0), anchor: Anchor.center, priority: 8) {
+    scale.setAll(0.05);
+  }
 
   @override
   FutureOr<void> onLoad() async {
@@ -123,7 +128,7 @@ class ReturnPortalComponent extends PositionComponent
         anchor: Anchor.center,
         position: Vector2(size.x * 0.5, size.y * 0.5),
         paint: Paint()..filterQuality = FilterQuality.none,
-      );
+      )..opacity = 0.0;
       add(_portalAnim!);
     } catch (_) {}
   }
@@ -132,6 +137,16 @@ class ReturnPortalComponent extends PositionComponent
   void update(double dt) {
     super.update(dt);
     _blinkTime += dt * 6.0;
+
+    // Hiệu ứng cổng mở rộng và hiện dần từ từ (ease-out cubic)
+    if (_spawnProgress < 1.0) {
+      _spawnProgress = (_spawnProgress + dt / _spawnDuration).clamp(0.0, 1.0);
+      final eased = 1.0 - math.pow(1.0 - _spawnProgress, 3).toDouble();
+      scale.setAll(0.05 + 0.95 * eased);
+      _portalAnim?.opacity = eased;
+      return;
+    }
+
     if (_triggered || game.isGameOver || game.isVictory) return;
 
     final player = game.player;
@@ -139,7 +154,7 @@ class ReturnPortalComponent extends PositionComponent
     final dx = player.position.x - position.x;
     final dy = player.position.y - position.y;
     final distanceSq = dx * dx + dy * dy;
-    // Rời vùng cổng trước để không tự về sảnh khi cổng mọc dưới chân.
+    // Rời vùng cổng trước để không tự về sảnh nếu người chơi đang đứng sẵn ở giữa map.
     if (!_readyToEnter) {
       _readyToEnter = distanceSq > _leaveRadiusSq;
       return;
@@ -152,14 +167,21 @@ class ReturnPortalComponent extends PositionComponent
 
   @override
   void render(Canvas canvas) {
-    final alpha = 0.35 + 0.55 * ((math.sin(_blinkTime) + 1) * 0.5);
+    final center = Offset(size.x * 0.5, size.y * 0.5);
+    final appear = _spawnProgress.clamp(0.0, 1.0);
+    _glowFillPaint.color = GameConstants.pixelCyan.withValues(
+      alpha: 0.18 * appear,
+    );
+    canvas.drawCircle(center, 42.0, _glowFillPaint);
+
+    final alpha = (0.35 + 0.55 * ((math.sin(_blinkTime) + 1) * 0.5)) * appear;
     _ringPaint.color =
         ((_blinkTime.floor() % 2 == 0)
                 ? GameConstants.pixelCyan
                 : GameConstants.pixelGold)
             .withValues(alpha: alpha);
     canvas.drawCircle(
-      Offset(size.x * 0.5, size.y * 0.5),
+      center,
       44.0 + math.sin(_blinkTime) * 4.0,
       _ringPaint,
     );

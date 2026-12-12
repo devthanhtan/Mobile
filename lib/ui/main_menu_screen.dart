@@ -1,5 +1,6 @@
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants.dart';
@@ -14,6 +15,7 @@ import '../services/audio_settings_service.dart';
 import '../services/stage_progress_service.dart';
 import '../services/progression_service.dart';
 import '../services/control_settings_service.dart';
+import 'cutscene_screen.dart';
 import 'game_screen.dart';
 import 'widgets/audio_settings_dialog.dart';
 import 'widgets/game_controls.dart';
@@ -71,6 +73,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
   Future<void> _openStageMapSelector({RunMode mode = RunMode.standard}) async {
     if (_isMapOpen || !mounted) return;
     if (mode != RunMode.standard &&
+        mode != RunMode.sandbox &&
         !StageProgressService.instance.campaignCompleted) {
       return;
     }
@@ -86,75 +89,13 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
         mode: mode,
       );
       if (chosen == null || !mounted) return;
-      await AdventureService.instance.init();
-      if (!mounted) return;
-      final saved = AdventureService.instance.checkpoint;
-      RunCheckpoint? resume;
-      if (saved != null) {
-        final oldStage = StageInfo.availableStages.firstWhere(
-          (s) => s.id == saved.stage,
-        );
-        final saveNote = saved.data['version'] == 2
-            ? 'Trận cũ giữ hành trang lúc lưu.'
-            : 'Lượt này được lưu từ bản cũ, chưa ghi đầy đủ trạng thái quái và đạn.';
-        final choice = await showDialog<bool>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            backgroundColor: GameConstants.pixelInk,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-              side: const BorderSide(color: GameConstants.pixelGold, width: 2),
-            ),
-            title: const Text('Bạn còn một trận đang dở'),
-            content: SingleChildScrollView(
-              child: Text(
-                'Trận cũ: màn ${oldStage.stageCode} • ${PlayerClassInfo.getByType(PlayerClassType.values.byName(saved.hero)).name} • ${saved.mode.title}.\nTiếp tục trận này hay bắt đầu lượt mới ở màn ${chosen.stageCode}?\n$saveNote',
-              ),
-            ),
-            actions: [
-              TextButton(
-                key: const Key('cancel_navigation'),
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('Để sau'),
-              ),
-              OutlinedButton(
-                key: const Key('start_new_match'),
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white70,
-                ),
-                child: const Text('Chơi lượt mới'),
-              ),
-              FilledButton(
-                key: const Key('continue_saved_match'),
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-                style: FilledButton.styleFrom(
-                  backgroundColor: GameConstants.pixelGold,
-                  foregroundColor: GameConstants.pixelInk,
-                ),
-                child: const Text('Tiếp tục trận cũ'),
-              ),
-            ],
-          ),
-        );
-        if (choice == null || !mounted) return;
-        if (choice) resume = saved;
-      }
-      final actualStage = resume == null
-          ? chosen
-          : StageInfo.availableStages.firstWhere((s) => s.id == resume!.stage);
-      _lastSelectedStage = actualStage;
+      _lastSelectedStage = chosen;
       await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => GameScreen(
-            selectedClass: resume == null
-                ? _lobbyGame.selectedClass
-                : PlayerClassInfo.getByType(
-                    PlayerClassType.values.byName(resume.hero),
-                  ),
-            selectedStage: actualStage,
-            runMode: resume?.mode ?? mode,
-            resumeCheckpoint: resume,
+            selectedClass: _lobbyGame.selectedClass,
+            selectedStage: chosen,
+            runMode: mode,
           ),
         ),
       );
@@ -187,14 +128,15 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
   Future<void> _leaveLobby() => _withLobbyPaused(() async {
     final ok = await confirmGameNavigation(
       context,
-      destination: 'home',
-      title: 'Về màn hình chính?',
-      message: 'Bạn có muốn về màn hình chờ có nút Chơi không?',
-      confirmLabel: 'Về màn hình chính',
+      destination: 'exit',
+      title: 'Thoát game?',
+      message: 'Bạn có muốn thoát game không?',
+      confirmLabel: 'Thoát game',
     );
     if (ok && mounted) {
-      Navigator.of(context).pushNamedAndRemoveUntil('/start', (_) => false);
-      return SettingsAction.home;
+      await AudioSettingsService.instance.suspendForExit();
+      await SystemNavigator.pop();
+      return SettingsAction.exit;
     }
     return null;
   });
@@ -206,6 +148,167 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
     await GameHelpDialog.show(context);
     return null;
   });
+
+  /// Hộp thoại chọn xem lại các cảnh Cutscene cốt truyện (Mở đầu & Kết thúc)
+  Future<void> _openStoryReplay() => _withLobbyPaused(() async {
+    final chosen = await showDialog<CutsceneType>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+            decoration: GameConstants.hudPixelBoxDecoration(
+              color: GameConstants.pixelInk,
+              borderColor: GameConstants.pixelGold,
+              borderWidth: 2.2,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.auto_stories_rounded,
+                      color: GameConstants.pixelGold,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'XEM LẠI CỐT TRUYỆN',
+                        style: GameConstants.hudTextStyle(
+                          fontSize: 14,
+                          color: GameConstants.pixelGold,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: Colors.white70,
+                        size: 20,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                _buildStoryReplayTile(
+                  key: const Key('story_replay_opening'),
+                  imageAsset: GameConstants.cutsceneIntro1Asset,
+                  title: 'Phần 1: Cơn Ác Mộng Mùa Thi',
+                  subtitle: 'Đêm thi cuối kỳ kiệt sức & giấc mơ quay lại đầu kỳ',
+                  accent: GameConstants.pixelCyan,
+                  onTap: () =>
+                      Navigator.of(dialogContext).pop(CutsceneType.opening),
+                ),
+                const SizedBox(height: 10),
+                _buildStoryReplayTile(
+                  key: const Key('story_replay_ending'),
+                  imageAsset: GameConstants.cutsceneOutroAsset,
+                  title: 'Phần 2: Tỉnh Giấc Sau Kỳ Thi',
+                  subtitle: 'Vượt qua mọi bài thi & lời hứa không dồn deadline',
+                  accent: GameConstants.pixelEmerald,
+                  onTap: () =>
+                      Navigator.of(dialogContext).pop(CutsceneType.ending),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (chosen != null && mounted) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (cutsceneContext) => CutsceneScreen(
+            type: chosen,
+            onCompleted: () => Navigator.of(cutsceneContext).pop(),
+          ),
+        ),
+      );
+    }
+    return null;
+  });
+
+  Widget _buildStoryReplayTile({
+    required Key key,
+    required String imageAsset,
+    required String title,
+    required String subtitle,
+    required Color accent,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      key: key,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: GameConstants.pixelPanelDark,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: accent.withValues(alpha: 0.7), width: 1.5),
+        ),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: Image.asset(
+                imageAsset,
+                width: 82,
+                height: 50,
+                fit: BoxFit.cover,
+                filterQuality: FilterQuality.none,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GameConstants.hudTextStyle(
+                      fontSize: 11.5,
+                      color: accent,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 11,
+                      height: 1.25,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            Icon(Icons.play_circle_fill_rounded, color: accent, size: 26),
+          ],
+        ),
+      ),
+    );
+  }
 
   Future<void> _openWorkshop() => _withLobbyPaused(() async {
     await WorkshopDialog.show(context, _lobbyGame.selectedClass);
@@ -304,67 +407,18 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
                       ),
                       SizedBox(width: isCompact ? 6.0 : 10.0),
 
-                      // Góc trên phải: Bản đồ Màn chơi + Cài đặt âm thanh
+                      // Góc trên phải: Bản đồ Màn chơi + Cốt truyện + Hướng dẫn + Cài đặt
                       RepaintBoundary(
                         child: _LobbyTopActions(
                           isCompact: isCompact,
                           onOpenStageMap: _openStageMapSelector,
                           onOpenAudioSettings: _openAudioSettings,
                           onOpenHelp: _openHelp,
+                          onOpenStory: _openStoryReplay,
                           onOpenAdventures: _openAdventures,
                         ),
                       ),
                     ],
-                  ),
-                ),
-              ),
-            ),
-
-            SafeArea(
-              child: Align(
-                alignment: Alignment.topRight,
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    right: isCompact ? 12 : 24,
-                    top: isCompact ? 124 : 86,
-                  ),
-                  child: ListenableBuilder(
-                    listenable: ProgressionService.instance,
-                    builder: (context, _) => OutlinedButton.icon(
-                      key: const Key('lobby_workshop_button'),
-                      onPressed: _openWorkshop,
-                      style: OutlinedButton.styleFrom(
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(
-                            GameConstants.hudCornerRadius,
-                          ),
-                        ),
-                        backgroundColor: GameConstants.hudSurfaceColor,
-                        foregroundColor: GameConstants.pixelGold,
-                        side: const BorderSide(
-                          color: GameConstants.pixelGold,
-                          width: 2,
-                        ),
-                        padding: EdgeInsets.symmetric(
-                          horizontal: isCompact ? 10 : 12,
-                          vertical: isCompact ? 8 : 10,
-                        ),
-                      ),
-                      icon: Image.asset(
-                        'assets/images/${GameConstants.npcAdvisorPath}',
-                        width: 24,
-                        height: 24,
-                        filterQuality: FilterQuality.none,
-                      ),
-                      label: Text(
-                        'HỖ TRỢ SV\n${ProgressionService.instance.coins} ĐC • ${ProgressionService.instance.trainingPoints} ĐRL',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
                   ),
                 ),
               ),
@@ -610,18 +664,11 @@ class _HeroProfileCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 6),
-                // 2 ô icon vũ khí đang trang bị
+                // Ô icon vũ khí đặc trưng của lớp
                 _buildWeaponIconBox(
                   assetPath: hero.primaryWeapon.assetPath,
                   slotLabel: '1',
                   borderColor: hero.themeColor,
-                  size: weaponSize,
-                ),
-                const SizedBox(width: 4),
-                _buildWeaponIconBox(
-                  assetPath: hero.secondaryWeapon.assetPath,
-                  slotLabel: '2',
-                  borderColor: GameConstants.cardBorderColor,
                   size: weaponSize,
                 ),
               ],
@@ -927,6 +974,7 @@ class _LobbyTopActions extends StatelessWidget {
   final VoidCallback onOpenStageMap;
   final VoidCallback onOpenAudioSettings;
   final VoidCallback onOpenHelp;
+  final VoidCallback onOpenStory;
   final VoidCallback onOpenAdventures;
 
   const _LobbyTopActions({
@@ -934,6 +982,7 @@ class _LobbyTopActions extends StatelessWidget {
     required this.onOpenStageMap,
     required this.onOpenAudioSettings,
     required this.onOpenHelp,
+    required this.onOpenStory,
     required this.onOpenAdventures,
   });
 
@@ -978,6 +1027,12 @@ class _LobbyTopActions extends StatelessWidget {
       'Hướng dẫn chơi',
       onOpenHelp,
     );
+    final story = utility(
+      const Key('lobby_story_button'),
+      Icons.auto_stories_rounded,
+      'Xem lại cốt truyện',
+      onOpenStory,
+    );
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -986,7 +1041,7 @@ class _LobbyTopActions extends StatelessWidget {
         utility(
           const Key('lobby_adventure_button'),
           Icons.emoji_events_rounded,
-          'Hồ sơ • Tiếp tục • Thử thách',
+          'Hồ sơ • Thử thách',
           onOpenAdventures,
         ),
         SizedBox(width: buttonGap),
@@ -1044,6 +1099,8 @@ class _LobbyTopActions extends StatelessWidget {
             children: [
               settings,
               SizedBox(height: buttonGap),
+              story,
+              SizedBox(height: buttonGap),
               help,
             ],
           )
@@ -1051,6 +1108,8 @@ class _LobbyTopActions extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              story,
+              SizedBox(width: buttonGap),
               help,
               SizedBox(width: buttonGap),
               settings,

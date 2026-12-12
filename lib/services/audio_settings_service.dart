@@ -33,7 +33,11 @@ class AudioSettingsService extends ChangeNotifier with WidgetsBindingObserver {
   double _sfxVolume = 0.85;
   bool _initialized = false;
   bool _bgmStarted = false;
+  bool _bossBgmActive = false;
+  String _currentBgmFile = GameConstants.bgmBossAudio;
   int _lastShootSfxMs = 0;
+  int _lastHitSfxMs = 0;
+  int _lastPickupSfxMs = 0;
   final Future<SoundEffectPool> Function(String) _poolFactory;
   final bool _allowAudioInTests;
   final Map<String, SoundEffectPool> _sfxPools = {};
@@ -55,6 +59,15 @@ class AudioSettingsService extends ChangeNotifier with WidgetsBindingObserver {
     GameConstants.sfxUsbAudio,
     GameConstants.sfxBobaAudio,
     GameConstants.sfxMeleeAudio,
+    GameConstants.sfxLightningAudio,
+    GameConstants.sfxExplosionAudio,
+    GameConstants.sfxSkillAudio,
+    GameConstants.sfxPickupAudio,
+    GameConstants.sfxHitAudio,
+    GameConstants.sfxPlayerHurtAudio,
+    GameConstants.sfxVictoryAudio,
+    GameConstants.sfxGameoverAudio,
+    GameConstants.sfxBuffReadyAudio,
   ];
 
   bool get musicEnabled => _musicEnabled;
@@ -185,7 +198,9 @@ class AudioSettingsService extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> ensureBgmPlaying() async {
     await init();
-    if (_isTestEnvironment ||
+    // Chỉ phát nhạc nền khi đang ở pha đánh Boss
+    if (!_bossBgmActive ||
+        _isTestEnvironment ||
         _sfxSuspended ||
         !_musicEnabled ||
         _musicVolume <= 0.0) {
@@ -200,13 +215,39 @@ class AudioSettingsService extends ChangeNotifier with WidgetsBindingObserver {
       if (!_bgmStarted) {
         _bgmStarted = true;
         await FlameAudio.bgm.play(
-          GameConstants.bgmThemeAudio,
+          GameConstants.bgmBossAudio,
           volume: _musicVolume,
         );
       } else {
         await FlameAudio.bgm.audioPlayer.setVolume(_musicVolume);
         await FlameAudio.bgm.resume();
       }
+    } catch (_) {}
+  }
+
+  /// Chỉ bật nhạc nền khi vào pha Boss; mọi thời điểm khác tắt hẳn nhạc nền
+  Future<void> switchBgm(String file) async {
+    final wantsBoss = file == GameConstants.bgmBossAudio;
+    _bossBgmActive = wantsBoss;
+    _currentBgmFile = GameConstants.bgmBossAudio;
+    await init();
+    if (_isTestEnvironment) return;
+    if (!wantsBoss) {
+      _bgmStarted = false;
+      try {
+        await FlameAudio.bgm.stop();
+      } catch (_) {}
+      return;
+    }
+    if (_sfxSuspended || !_musicEnabled || _musicVolume <= 0.0) {
+      return;
+    }
+    try {
+      await FlameAudio.bgm.initialize();
+      WidgetsBinding.instance.removeObserver(FlameAudio.bgm);
+      FlameAudio.bgm.audioPlayer.positionUpdater = null;
+      _bgmStarted = true;
+      await FlameAudio.bgm.play(_currentBgmFile, volume: _musicVolume);
     } catch (_) {}
   }
 
@@ -245,14 +286,14 @@ class AudioSettingsService extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     try {
-      if (_bgmStarted) {
+      if (_bgmStarted && _bossBgmActive) {
         await FlameAudio.bgm.audioPlayer.setVolume(effectiveMusicVolume);
         if (_musicVolume <= 0) {
           await FlameAudio.bgm.pause();
         } else if (_musicEnabled) {
           await FlameAudio.bgm.resume();
         }
-      } else if (_musicEnabled && _musicVolume > 0) {
+      } else if (_bossBgmActive && _musicEnabled && _musicVolume > 0) {
         await ensureBgmPlaying();
       }
     } catch (_) {}
@@ -281,6 +322,29 @@ class AudioSettingsService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void playDash() => _playSfx(GameConstants.sfxDashAudio);
+  void playLightning() => _playSfx(GameConstants.sfxLightningAudio);
+  void playExplosion() => _playSfx(GameConstants.sfxExplosionAudio);
+  void playSkill() => _playSfx(GameConstants.sfxSkillAudio);
+  void playPlayerHurt() => _playSfx(GameConstants.sfxPlayerHurtAudio);
+  void playVictory() => _playSfx(GameConstants.sfxVictoryAudio);
+  void playGameOver() => _playSfx(GameConstants.sfxGameoverAudio);
+
+  void playHit() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastHitSfxMs < 75) return;
+    _lastHitSfxMs = now;
+    _playSfx(GameConstants.sfxHitAudio);
+  }
+
+  void playPickup() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastPickupSfxMs < 55) return;
+    _lastPickupSfxMs = now;
+    _playSfx(GameConstants.sfxPickupAudio);
+  }
+
+  /// Âm thanh báo đạt mốc tiêu diệt để mở bảng chọn Buff
+  void playBuffReady() => _playSfx(GameConstants.sfxBuffReadyAudio);
 
   void _playSfx(String file) {
     if (_disposed ||

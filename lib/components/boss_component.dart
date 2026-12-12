@@ -456,9 +456,11 @@ class BossComponent extends PositionComponent
           final invDist = 1.0 / math.sqrt(distSq);
           final dirX = dx * invDist;
           final dirY = dy * invDist;
-          final chaseSpeed = stage.mechanic == BossMechanic.labConduits
-              ? (activeConduits > 0 ? 0.0 : 70.0)
-              : (isEnraged ? 120.0 : 94.0);
+          final chaseSpeed =
+              (stage.mechanic == BossMechanic.labConduits
+                  ? (activeConduits > 0 ? 0.0 : 70.0)
+                  : (isEnraged ? 120.0 : 94.0)) *
+              1.5;
           position.x += dirX * chaseSpeed * dt;
           position.y += dirY * chaseSpeed * dt;
 
@@ -471,7 +473,7 @@ class BossComponent extends PositionComponent
           }
         }
 
-        _attackCooldown -= dt;
+        _attackCooldown -= dt * 1.5;
         if (_attackCooldown <= 0) {
           _triggerNextAttack(dx, dy, distSq);
         }
@@ -506,7 +508,7 @@ class BossComponent extends PositionComponent
 
       case _BossState.charging:
         _stateTimer -= dt;
-        final chargeSpeed = isEnraged ? 450.0 : 380.0;
+        final chargeSpeed = (isEnraged ? 450.0 : 380.0) * 1.5;
         position.x += _chargeDir.x * chargeSpeed * dt;
         position.y += _chargeDir.y * chargeSpeed * dt;
         if (_stateTimer <= 0) {

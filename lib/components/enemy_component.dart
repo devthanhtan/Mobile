@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../constants.dart';
 import '../models/run_features.dart';
 import '../game/huit_game.dart';
+import '../services/audio_settings_service.dart';
 import '../utils/pixel_sprite_cache.dart';
 
 enum _EnemyAnimState { move, hit, death }
@@ -89,13 +90,13 @@ class EnemyComponent extends PositionComponent
     required this.type,
     this.difficultyScale = 1.0,
     this.isElite = false,
-  }) : maxHp = _baseHp(type) * difficultyScale * (isElite ? 2.4 : 1.0),
-       hp = _baseHp(type) * difficultyScale * (isElite ? 2.4 : 1.0),
+  }) : maxHp = _baseHp(type) * difficultyScale * (isElite ? 1.9 : 1.0),
+       hp = _baseHp(type) * difficultyScale * (isElite ? 1.9 : 1.0),
        speed =
            _baseSpeed(type) *
            (1.0 + (difficultyScale - 1.0) * 0.25) *
            (isElite ? 1.12 : 1.0),
-       contactDamage = _baseDamage(type) * (isElite ? 1.35 : 1.0),
+       contactDamage = _baseDamage(type) * (isElite ? 1.25 : 1.0),
        scoreValue = _baseScore(type) * (isElite ? 3 : 1),
        super(
          size: Vector2.all(
@@ -165,11 +166,11 @@ class EnemyComponent extends PositionComponent
   static double _baseHp(NormalEnemyType type) {
     switch (type) {
       case NormalEnemyType.deadline:
-        return 52.0;
-      case NormalEnemyType.email:
         return 36.0;
+      case NormalEnemyType.email:
+        return 24.0;
       case NormalEnemyType.quiz:
-        return 95.0;
+        return 65.0;
     }
   }
 
@@ -187,11 +188,11 @@ class EnemyComponent extends PositionComponent
   static double _baseDamage(NormalEnemyType type) {
     switch (type) {
       case NormalEnemyType.deadline:
-        return 14.0;
+        return 9.0;
       case NormalEnemyType.email:
-        return 12.0;
+        return 8.0;
       case NormalEnemyType.quiz:
-        return 20.0;
+        return 13.0;
     }
   }
 
@@ -286,6 +287,7 @@ class EnemyComponent extends PositionComponent
     }
     hp -= amount;
     _hitFlashTimer = 0.09;
+    AudioSettingsService.instance.playHit();
     _setAnimState(_EnemyAnimState.hit);
 
     final kbLenSq = knockbackDir.length2;
@@ -522,7 +524,7 @@ class EnemyComponent extends PositionComponent
           y: position.y,
           dirX: dx,
           dirY: dy,
-          damage: 12.0,
+          damage: 8.0,
           speed: GameConstants.enemyBulletSpeed,
           color: GameConstants.hudDangerColor,
           maxDistance: 500.0,

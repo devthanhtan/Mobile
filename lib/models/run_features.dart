@@ -10,6 +10,10 @@ enum RunMode {
   lightPack(
     'Không trang bị',
     'Chỉ dùng chỉ số lớp; không dùng trang bị và vật phẩm ĐRL',
+  ),
+  sandbox(
+    'Test Buff',
+    'Tự do bật/tắt mọi thẻ buff & gọi Boss bất cứ lúc nào để thử nghiệm',
   );
 
   final String title, description;

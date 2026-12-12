@@ -68,7 +68,7 @@ class _SplashScreenState extends State<SplashScreen> {
       ('Đọc Điểm Cộng & trang bị', ProgressionService.instance.init),
       ('Đọc tiến trình học kì', StageProgressService.instance.init),
       ('Đọc bố cục điều khiển', ControlSettingsService.instance.init),
-      ('Đọc checkpoint & thành tựu', AdventureService.instance.init),
+      ('Đọc thành tựu & kỷ lục', AdventureService.instance.init),
     ];
     try {
       await _cacheImage(GameConstants.loadingBgAsset);
@@ -189,21 +189,17 @@ class _SplashScreenState extends State<SplashScreen> {
       },
       child: Scaffold(
         backgroundColor: GameConstants.backgroundColor,
-        body: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 350),
-          child: _buildScene(),
-        ),
+        body: _buildScene(),
       ),
     );
   }
 
   Widget _buildScene() => Stack(
-    key: ValueKey(_ready),
     fit: StackFit.expand,
     children: [
-      // Nền pixel art màn hình chờ
+      // Dùng 1 ảnh nền duy nhất cho cả lúc tải game và lúc hiện nút CHƠI
       Image.asset(
-        _ready ? GameConstants.splashBgAsset : GameConstants.loadingBgAsset,
+        GameConstants.splashBgAsset,
         fit: BoxFit.cover,
         filterQuality: FilterQuality.none,
         errorBuilder: (_, _, _) => Container(
@@ -254,10 +250,7 @@ class _SplashScreenState extends State<SplashScreen> {
                         tooltip: 'Cài đặt âm thanh',
                         onPressed: () {
                           AudioSettingsService.instance.playUiClick();
-                          AudioSettingsDialog.show(
-                            context,
-                            showReturnToStart: false,
-                          );
+                          AudioSettingsDialog.show(context);
                         },
                         icon: const Icon(
                           Icons.settings_rounded,
@@ -269,60 +262,133 @@ class _SplashScreenState extends State<SplashScreen> {
                   ),
                 ),
 
-              // Tiêu đề game ở phía trên giữa
+              // Cụm Tiêu đề nghệ thuật gọn gàng ở góc trên bên trái (vùng bầu trời trống đẹp)
               Align(
-                alignment: Alignment.topCenter,
+                alignment: Alignment.topLeft,
                 child: Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 5,
-                        ),
-                        decoration: GameConstants.hudPixelBoxDecoration(
-                          color: GameConstants.primaryColor,
-                          borderColor: GameConstants.hudGoldColor,
-                          borderRadius: GameConstants.hudCornerRadius,
-                        ),
-                        child: Text(
-                          'HUIT SURVIVAL 2D',
-                          style: GameConstants.hudTextStyle(
-                            fontSize: 11.5,
-                            color: GameConstants.hudTextPrimaryColor,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 1.8,
+                  padding: const EdgeInsets.only(top: 6, left: 4, right: 64),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.topLeft,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        // Bên trái: Huy chương logo chính thức trường HUIT
+                        Container(
+                          width: 54,
+                          height: 54,
+                          padding: const EdgeInsets.all(2.5),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.white,
+                            border: Border.all(
+                              color: GameConstants.pixelGold,
+                              width: 2.2,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: GameConstants.pixelCyan.withValues(
+                                  alpha: 0.5,
+                                ),
+                                blurRadius: 12,
+                                spreadRadius: 1,
+                              ),
+                              const BoxShadow(
+                                color: GameConstants.pixelShadowBlack,
+                                offset: Offset(0, 3),
+                                blurRadius: 5,
+                              ),
+                            ],
+                          ),
+                          child: ClipOval(
+                            child: Image.asset(
+                              GameConstants.huitLogoAsset,
+                              fit: BoxFit.contain,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        _ready
-                            ? 'SINH VIÊN HUIT ĐÁNH QUÁI DEADLINE'
-                            : 'CHUẨN BỊ VÀO TRẬN',
-                        textAlign: TextAlign.center,
-                        style: GameConstants.hudTextStyle(
-                          fontSize: _ready ? 24 : 16,
-                          fontWeight: FontWeight.w900,
-                          color: GameConstants.hudTextPrimaryColor,
-                          letterSpacing: 0.8,
-                          shadows: const [
-                            Shadow(
-                              color: GameConstants.pixelShadowBlack,
-                              offset: Offset(2, 2),
-                              blurRadius: 0,
+                        const SizedBox(width: 12),
+                        // Bên phải: Cụm chữ nghệ thuật 2 dòng gọn sắc nét
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _buildArtTitleText(
+                                  'HUIT',
+                                  fontSize: 22,
+                                  gradient: const LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Color(0xFFFFFFFF),
+                                      Color(0xFF7AE8FF),
+                                      Color(0xFF1D9BF0),
+                                    ],
+                                  ),
+                                  glowColor: GameConstants.pixelCyan,
+                                ),
+                                const SizedBox(width: 8),
+                                Container(
+                                  width: 44,
+                                  height: 2,
+                                  decoration: const BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: [
+                                        GameConstants.pixelGold,
+                                        Colors.transparent,
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Transform.translate(
+                              offset: const Offset(0, -3),
+                              child: _buildArtTitleText(
+                                'DEADLINE DUNGEON',
+                                fontSize: 29,
+                                gradient: const LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Color(0xFFFFF7C2),
+                                    Color(0xFFFFC93C),
+                                    Color(0xFFFF6B1A),
+                                  ],
+                                ),
+                                glowColor: GameConstants.pixelOrange,
+                              ),
+                            ),
+                            Container(
+                              width: 215,
+                              height: 2.5,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(2),
+                                gradient: LinearGradient(
+                                  colors: [
+                                    GameConstants.pixelCyan,
+                                    GameConstants.pixelGold,
+                                    GameConstants.pixelOrange.withValues(
+                                      alpha: 0.7,
+                                    ),
+                                    Colors.transparent,
+                                  ],
+                                ),
+                              ),
                             ),
                           ],
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
 
-              // Duy nhất 1 nút CHƠI ở phía dưới giữa
+              // Thanh tải dữ liệu hoặc nút CHƠI ở phía dưới giữa
               Align(
                 alignment: Alignment.bottomCenter,
                 child: Padding(
@@ -443,4 +509,61 @@ class _SplashScreenState extends State<SplashScreen> {
       ],
     ),
   );
+
+  /// Chữ tiêu đề nghệ thuật 3 lớp: viền đen nổi khối 3D + bóng đổ + phủ màu gradient kim loại
+  Widget _buildArtTitleText(
+    String text, {
+    required double fontSize,
+    required LinearGradient gradient,
+    required Color glowColor,
+  }) {
+    final baseStyle = GameConstants.hudTextStyle(
+      fontSize: fontSize,
+      fontWeight: FontWeight.w900,
+      letterSpacing: 1.6,
+    );
+    return Stack(
+      children: [
+        // Lớp 1: Đổ bóng khối 3D + hào quang màu
+        Transform.translate(
+          offset: const Offset(0, 3),
+          child: Text(
+            text,
+            style: baseStyle.copyWith(
+              foreground: Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 6.5
+                ..strokeJoin = StrokeJoin.round
+                ..color = GameConstants.pixelShadowBlack,
+              shadows: [
+                Shadow(
+                  color: glowColor.withValues(alpha: 0.65),
+                  blurRadius: 16,
+                ),
+              ],
+            ),
+          ),
+        ),
+        // Lớp 2: Viền mực đen sắc nét quanh chữ
+        Text(
+          text,
+          style: baseStyle.copyWith(
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 5.0
+              ..strokeJoin = StrokeJoin.round
+              ..color = GameConstants.pixelInk,
+          ),
+        ),
+        // Lớp 3: Mặt chữ phủ gradient sáng kim loại
+        ShaderMask(
+          blendMode: BlendMode.srcIn,
+          shaderCallback: (bounds) => gradient.createShader(
+            Rect.fromLTWH(0, 0, bounds.width, bounds.height),
+          ),
+          child: Text(text, style: baseStyle.copyWith(color: Colors.white)),
+        ),
+      ],
+    );
+  }
 }

@@ -349,6 +349,8 @@ class CooldownButton extends StatefulWidget {
   final IconData icon;
   final String tooltip;
   final bool enabled;
+  final Color accentColor;
+  final String? badgeLabel;
 
   const CooldownButton({
     super.key,
@@ -356,6 +358,8 @@ class CooldownButton extends StatefulWidget {
     this.icon = Icons.bolt_rounded,
     this.tooltip = 'Lướt Dash',
     this.enabled = true,
+    this.accentColor = GameConstants.dashCyanColor,
+    this.badgeLabel,
     this.cooldownRemaining = 0.0,
     this.cooldownListenable,
     this.cooldownTotal = GameConstants.dashCooldownSeconds,
@@ -415,7 +419,15 @@ class _CooldownButtonState extends State<CooldownButton> {
 
   @override
   Widget build(BuildContext context) {
-    final isReady = _displayedSeconds == 0 && _isReady;
+    final isCooling = _displayedSeconds > 0;
+    final isReady = !isCooling && _isReady;
+    final isLowMana = !isCooling && !widget.enabled;
+    final activeAccent = widget.accentColor;
+    final borderColor = isReady
+        ? activeAccent
+        : isLowMana
+        ? GameConstants.pixelOrange.withValues(alpha: 0.75)
+        : GameConstants.cardBorderColor;
 
     return Tooltip(
       message: widget.tooltip,
@@ -450,72 +462,123 @@ class _CooldownButtonState extends State<CooldownButton> {
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  // Nền tròn khung pixel
+                  // Nền tròn 2 lớp nổi khối đồng bộ phong cách pixel hành động
                   Container(
                     width: widget.size,
                     height: widget.size,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: isReady
-                          ? GameConstants.pixelInk.withValues(alpha: 0.76)
-                          : GameConstants.pixelShadowBlack.withValues(
-                              alpha: 0.78,
-                            ),
-                      border: Border.all(
-                        color: isReady
-                            ? GameConstants.dashCyanColor
-                            : GameConstants.pixelSlate.withValues(alpha: 0.65),
-                        width: GameConstants.hudBorderWidth,
+                      gradient: RadialGradient(
+                        center: const Alignment(-0.25, -0.3),
+                        radius: 0.9,
+                        colors: isReady
+                            ? [
+                                activeAccent.withValues(alpha: 0.34),
+                                GameConstants.pixelInk.withValues(alpha: 0.92),
+                              ]
+                            : [
+                                const Color(0xFF232C42).withValues(alpha: 0.85),
+                                GameConstants.pixelShadowBlack.withValues(
+                                  alpha: 0.90,
+                                ),
+                              ],
                       ),
-                      boxShadow: GameConstants.hudPixelShadow,
+                      border: Border.all(
+                        color: borderColor,
+                        width: isReady ? 2.6 : 2.0,
+                      ),
+                      boxShadow: [
+                        ...GameConstants.hudPixelShadow,
+                        if (isReady)
+                          BoxShadow(
+                            color: activeAccent.withValues(alpha: 0.36),
+                            blurRadius: 8,
+                            spreadRadius: 0.5,
+                          ),
+                      ],
                     ),
                   ),
-                  // Biểu tượng tia sét cyan giống Soul Knight
-                  Icon(
-                    widget.icon,
-                    size: widget.size * 0.60,
-                    color: isReady
-                        ? GameConstants.dashCyanColor
-                        : GameConstants.pixelSlate.withValues(alpha: 0.45),
+                  // Vòng sáng mảnh bên trong tạo chiều sâu
+                  Container(
+                    width: widget.size - 10,
+                    height: widget.size - 10,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: (isReady ? activeAccent : Colors.white)
+                            .withValues(alpha: isReady ? 0.32 : 0.08),
+                        width: 1.2,
+                      ),
+                    ),
                   ),
-                  // Lớp phủ quạt đếm ngược vẽ trực tiếp bằng CustomPainter (không rebuild widget)
-                  if (!isReady)
-                    Positioned.fill(
-                      child: ClipOval(
-                        child: CustomPaint(
-                          painter: _CooldownSweepPainter(
-                            cooldownListenable: widget.cooldownListenable,
-                            fallbackRemaining: widget.cooldownRemaining,
-                            cooldownTotal: widget.cooldownTotal,
+                  // Icon kỹ năng sắc nét, kích thước cân đối
+                  Padding(
+                    padding: EdgeInsets.only(
+                      bottom: widget.badgeLabel != null && !isCooling ? 8 : 0,
+                    ),
+                    child: Icon(
+                      widget.icon,
+                      size: widget.size * 0.44,
+                      color: isReady
+                          ? activeAccent
+                          : isLowMana
+                          ? GameConstants.pixelOrange.withValues(alpha: 0.55)
+                          : Colors.white.withValues(alpha: 0.22),
+                    ),
+                  ),
+                  // Nhãn nhỏ ở đáy nút (VD: 16 CX / THIẾU CX) khi sẵn sàng hoặc thiếu mana
+                  if (!isCooling && (widget.badgeLabel != null || isLowMana))
+                    Positioned(
+                      bottom: 5,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: GameConstants.pixelInk.withValues(alpha: 0.88),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(
+                            color: (isLowMana
+                                    ? GameConstants.pixelOrange
+                                    : activeAccent)
+                                .withValues(alpha: 0.75),
+                            width: 1,
+                          ),
+                        ),
+                        child: Text(
+                          isLowMana ? 'THIẾU CX' : widget.badgeLabel!,
+                          style: GameConstants.hudTextStyle(
+                            fontSize: 7.5,
+                            color: isLowMana
+                                ? GameConstants.pixelOrange
+                                : activeAccent,
+                            fontWeight: FontWeight.w900,
                           ),
                         ),
                       ),
                     ),
-                  // Số giây đếm ngược rõ nét (chỉ cập nhật 1 lần/giây)
-                  if (!isReady)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: GameConstants.pixelInk.withValues(alpha: 0.85),
-                        borderRadius: BorderRadius.circular(
-                          GameConstants.hudBarCornerRadius,
-                        ),
-                        border: Border.all(
-                          color: GameConstants.cardBorderColor,
-                          width: 1.2,
+                  // Vòng cung tiến độ hồi chiêu vẽ trực tiếp bằng CustomPainter
+                  if (isCooling)
+                    Positioned.fill(
+                      child: CustomPaint(
+                        painter: _CooldownSweepPainter(
+                          cooldownListenable: widget.cooldownListenable,
+                          fallbackRemaining: widget.cooldownRemaining,
+                          cooldownTotal: widget.cooldownTotal,
+                          accentColor: activeAccent,
                         ),
                       ),
-                      child: Text(
-                        _displayedSeconds > 0 ? '$_displayedSeconds' : 'CX',
-                        style: GameConstants.hudTextStyle(
-                          fontSize: 17,
-                          color: GameConstants.hudTextPrimaryColor,
-                          fontWeight: FontWeight.w900,
-                          tabularNumbers: true,
-                        ),
+                    ),
+                  // Số giây đếm ngược rõ nét ở giữa (không dùng khung vuông thô)
+                  if (isCooling)
+                    Text(
+                      '$_displayedSeconds',
+                      style: GameConstants.hudTextStyle(
+                        fontSize: widget.size * 0.30,
+                        color: GameConstants.pixelWhite,
+                        fontWeight: FontWeight.w900,
+                        tabularNumbers: true,
                       ),
                     ),
                 ],
@@ -532,14 +595,16 @@ class _CooldownSweepPainter extends CustomPainter {
   final ValueListenable<double>? cooldownListenable;
   final double fallbackRemaining;
   final double cooldownTotal;
+  final Color accentColor;
 
-  static final Paint _sweepPaint = Paint()
-    ..color = GameConstants.pixelShadowBlack.withValues(alpha: 0.58);
+  static final Paint _dimPaint = Paint()
+    ..color = GameConstants.pixelShadowBlack.withValues(alpha: 0.42);
 
   _CooldownSweepPainter({
     required this.cooldownListenable,
     required this.fallbackRemaining,
     required this.cooldownTotal,
+    required this.accentColor,
   }) : super(repaint: cooldownListenable);
 
   @override
@@ -548,15 +613,30 @@ class _CooldownSweepPainter extends CustomPainter {
     if (remaining <= 0.01 || cooldownTotal <= 0) {
       return;
     }
-    final fraction = (remaining / cooldownTotal).clamp(0.0, 1.0);
+    final remainingRatio = (remaining / cooldownTotal).clamp(0.0, 1.0);
+    final progressRatio = 1.0 - remainingRatio;
     final center = Offset(size.width * 0.5, size.height * 0.5);
-    final rect = Rect.fromCircle(center: center, radius: size.width * 0.5);
+    final radius = size.width * 0.5;
+    final fillRect = Rect.fromCircle(center: center, radius: radius - 2);
     canvas.drawArc(
-      rect,
+      fillRect,
       -math.pi / 2,
-      -math.pi * 2 * fraction,
+      -math.pi * 2 * remainingRatio,
       true,
-      _sweepPaint,
+      _dimPaint,
+    );
+    final ringRect = Rect.fromCircle(center: center, radius: radius - 2.5);
+    final ringPaint = Paint()
+      ..color = accentColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.0
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(
+      ringRect,
+      -math.pi / 2,
+      math.pi * 2 * progressRatio,
+      false,
+      ringPaint,
     );
   }
 
@@ -564,7 +644,8 @@ class _CooldownSweepPainter extends CustomPainter {
   bool shouldRepaint(covariant _CooldownSweepPainter oldDelegate) =>
       oldDelegate.cooldownListenable != cooldownListenable ||
       (oldDelegate.fallbackRemaining - fallbackRemaining).abs() > 0.01 ||
-      oldDelegate.cooldownTotal != cooldownTotal;
+      oldDelegate.cooldownTotal != cooldownTotal ||
+      oldDelegate.accentColor != accentColor;
 }
 
 /// Nút hiển thị & đổi vũ khí (Slot 1 / 2) với mũi tên xoay tròn và badge kim cương xanh

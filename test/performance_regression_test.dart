@@ -508,7 +508,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 400));
         expect(lobby.paused, isFalse);
         expect(tester.takeException(), isNull);
-        await tester.tap(find.byKey(const Key('lobby_workshop_button')));
+        expect(find.byKey(const Key('lobby_workshop_button')), findsNothing);
+        lobby.lobbyPlayer!.position.setFrom(LobbyGame.shopCounterSpot);
+        await tester.pump(const Duration(milliseconds: 100));
+        lobby.interactOrStep();
         await tester.pumpAndSettle();
         expect(lobby.paused, isTrue);
         final beforeShop = lobby.updates;
@@ -549,35 +552,31 @@ void main() {
                   .game
               as HuitDeadlineGame;
       await waitForGame(tester, game);
-      for (final button in ['game_help_button', 'game_audio_settings_button']) {
-        game.setMoveDirection(Vector2(1, 0));
-        game.setShooting(true);
-        await tester.tap(find.byKey(Key(button)));
-        await tester.pumpAndSettle();
-        expect(game.paused, isTrue);
-        expect(game.isPausedByUi, isTrue);
-        final elapsed = game.elapsedSurvivalSeconds;
-        await tester.pump(const Duration(seconds: 1));
-        expect(game.elapsedSurvivalSeconds, elapsed);
-        game.setMoveDirection(Vector2(1, 0));
-        game.setShooting(true);
-        await tester.tap(
-          find.byKey(
-            Key(
-              button == 'game_help_button'
-                  ? 'help_close'
-                  : 'close_audio_settings_button',
-            ),
-          ),
-        );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
-        expect(game.paused, isFalse);
-        expect(game.isPausedByUi, isFalse);
-        final position = game.player!.position.clone();
-        await tester.pump(const Duration(milliseconds: 100));
-        expect(game.player!.position, position);
-      }
+      expect(find.byKey(const Key('game_help_button')), findsNothing);
+      expect(find.byKey(const Key('game_audio_settings_button')), findsNothing);
+      game.setMoveDirection(Vector2(1, 0));
+      game.setShooting(true);
+      await tester.tap(find.byKey(const Key('game_pause_button')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('pause_settings_button')));
+      await tester.pumpAndSettle();
+      expect(game.paused, isTrue);
+      expect(game.isPausedByUi, isTrue);
+      final elapsed = game.elapsedSurvivalSeconds;
+      await tester.pump(const Duration(seconds: 1));
+      expect(game.elapsedSurvivalSeconds, elapsed);
+      game.setMoveDirection(Vector2(1, 0));
+      game.setShooting(true);
+      await tester.tap(find.byKey(const Key('close_audio_settings_button')));
+      await tester.pump();
+      await tester.tap(find.text('TIẾP TỤC'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(game.paused, isFalse);
+      expect(game.isPausedByUi, isFalse);
+      final position = game.player!.position.clone();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(game.player!.position, position);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -814,12 +813,13 @@ void main() {
       expect(game.paused, isFalse);
       await tester.pump(const Duration(milliseconds: 100));
       expect(game.elapsedSurvivalSeconds, greaterThan(elapsed));
-      // Pause through the actual HUD, then replay help and close it.
+      // Pause through the actual HUD, then open settings and close it.
       await tester.tap(find.byIcon(Icons.pause_rounded));
       await tester.pump();
-      await tester.tap(find.byKey(const Key('pause_help_button')));
+      expect(find.byKey(const Key('pause_help_button')), findsNothing);
+      await tester.tap(find.byKey(const Key('pause_settings_button')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('help_close')));
+      await tester.tap(find.byKey(const Key('close_audio_settings_button')));
       await tester.pumpAndSettle();
       expect(game.paused, isTrue);
       expect(find.text('TIẾP TỤC'), findsOneWidget);

@@ -16,7 +16,6 @@ class ControlSettingsDialog extends StatefulWidget {
     TouchControl.shoot => Icons.my_location_rounded,
     TouchControl.skill => Icons.auto_awesome_rounded,
     TouchControl.dash => Icons.bolt_rounded,
-    TouchControl.weapon => Icons.swap_horiz_rounded,
   };
   @override
   State<ControlSettingsDialog> createState() => _ControlSettingsDialogState();
@@ -118,7 +117,7 @@ class _ControlSettingsDialogState extends State<ControlSettingsDialog> {
                             padding: const EdgeInsets.symmetric(horizontal: 4),
                             child: FittedBox(
                               child: Text(
-                                id == TouchControl.weapon ? 'Đổi VK' : id.title,
+                                id.title,
                                 style: const TextStyle(
                                   fontSize: 10,
                                   color: Colors.white,

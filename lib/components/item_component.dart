@@ -6,6 +6,7 @@ import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
 
 import '../constants.dart';
+import '../models/player_class.dart';
 import '../models/run_features.dart';
 import '../game/huit_game.dart';
 
@@ -151,7 +152,10 @@ class ItemComponent extends PositionComponent
     final dy = player.position.y - position.y;
     final distSq = dx * dx + dy * dy;
 
-    if (distSq > 16.0 && distSq < _magnetRangeSq) {
+    final magnetRangeSq = player.hasUpgrade(RunUpgrade.magnet)
+        ? _magnetRangeSq * 3.24
+        : _magnetRangeSq;
+    if (distSq > 16.0 && distSq < magnetRangeSq) {
       final invDist = (210.0 * dt) / math.sqrt(distSq);
       position.x += dx * invDist;
       position.y += dy * invDist;

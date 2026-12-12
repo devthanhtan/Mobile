@@ -8,6 +8,7 @@ import '../game/huit_game.dart';
 import '../models/player_class.dart';
 import '../models/run_features.dart';
 import '../models/weapon_config.dart';
+import '../services/audio_settings_service.dart';
 
 enum _FieldKind { turret, healing, shield, blast, fire, lane, shockwave }
 
@@ -24,6 +25,20 @@ class _Field {
   final Vector2 spritePosition = Vector2.zero();
 }
 
+class _BoltSegment {
+  bool active = false;
+  double x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+  double life = 0, duration = 0.24;
+  bool isPrimary = true;
+}
+
+class _SpriteVfx {
+  bool active = false;
+  double x = 0, y = 0, size = 80;
+  double life = 0, duration = 0.32;
+  bool isNova = false;
+}
+
 /// Một lớp cố định cho kỹ năng, sách hộ vệ và cảnh báo boss.
 /// Slot 0 dành cho người chơi; 9 slot còn lại cho boss. Không sinh component
 /// theo nhịp đòn đánh, không quét world.children, không nạp ảnh trong update.
@@ -32,13 +47,47 @@ class CombatFieldLayer extends PositionComponent
   static const capacity = 10;
   final _fields = List.generate(capacity, (_) => _Field());
   final _push = Vector2.zero();
-  final _bookPositions = [Vector2.zero(), Vector2.zero()];
-  final _bookSize = Vector2.all(24);
+  final _bookPositions = [Vector2.zero(), Vector2.zero(), Vector2.zero()];
+  // Sách nhỏ lại 20% so với 48px -> 38.4px
+  final _bookSize = Vector2.all(38.4);
   final _turretSize = Vector2.all(38);
   final Paint _spritePaint = Paint()..filterQuality = FilterQuality.none;
+  final Paint _lightningGlowPaint = Paint()
+    ..color = const Color(0x990077FF)
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 7.5
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  final Paint _lightningPaint = Paint()
+    ..color = GameConstants.pixelCyan
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 3.8
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  final Paint _lightningChainPaint = Paint()
+    ..color = GameConstants.pixelGold
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 3.0
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  final Paint _lightningCorePaint = Paint()
+    ..color = GameConstants.pixelWhite
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.8
+    ..strokeCap = StrokeCap.round;
+  final Paint _novaPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 3.0;
   Sprite? _book;
   Sprite? _laptop;
+  List<Sprite> _lightningFrames = const [];
+  List<Sprite> _novaFrames = const [];
+  final _boltSegments = List.generate(8, (_) => _BoltSegment());
+  final _spriteEffects = List.generate(14, (_) => _SpriteVfx());
+  final _vfxPos = Vector2.zero();
+  final _vfxSize = Vector2.zero();
   double _orbitPhase = 0, _orbitTick = 0;
+  double _lightningTimer = 0.8;
   int get activeCount => _fields.where((f) => f.active).length;
   int get warningCount =>
       _fields.where((f) => f.active && f.warning > 0).length;
@@ -113,6 +162,74 @@ class CombatFieldLayer extends PositionComponent
   Future<void> onLoad() async {
     _book = Sprite(game.images.fromCache(GameConstants.weaponTextbookPath));
     _laptop = Sprite(game.images.fromCache(GameConstants.weaponLaptopPath));
+    _lightningFrames = _sliceVfxFromCache(GameConstants.vfxLightningSheetPath);
+    _novaFrames = _sliceVfxFromCache(GameConstants.vfxNovaSheetPath);
+  }
+
+  List<Sprite> _sliceVfxFromCache(String path) {
+    try {
+      final sheet = game.images.fromCache(path);
+      final cell = sheet.height.toDouble();
+      final cols = (sheet.width ~/ cell.round()).clamp(1, 8);
+      return List<Sprite>.generate(
+        cols,
+        (i) => Sprite(
+          sheet,
+          srcPosition: Vector2(i * cell, 0),
+          srcSize: Vector2(cell, cell),
+        ),
+      );
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  void _spawnBolt(
+    double x1,
+    double y1,
+    double x2,
+    double y2, {
+    bool isPrimary = true,
+  }) {
+    for (final s in _boltSegments) {
+      if (!s.active) {
+        s
+          ..active = true
+          ..x1 = x1
+          ..y1 = y1
+          ..x2 = x2
+          ..y2 = y2
+          ..life = 0.26
+          ..duration = 0.26
+          ..isPrimary = isPrimary;
+        return;
+      }
+    }
+  }
+
+  void _spawnSpriteVfx(
+    double x,
+    double y, {
+    required double size,
+    required double duration,
+    required bool isNova,
+  }) {
+    _SpriteVfx? slot;
+    for (final s in _spriteEffects) {
+      if (!s.active) {
+        slot = s;
+        break;
+      }
+    }
+    slot ??= _spriteEffects.first;
+    slot
+      ..active = true
+      ..x = x
+      ..y = y
+      ..size = size
+      ..life = duration
+      ..duration = duration
+      ..isNova = isNova;
   }
 
   bool _spawn(
@@ -187,7 +304,7 @@ class CombatFieldLayer extends PositionComponent
         x = p.position.x - ux * 70;
         y = p.position.y - uy * 70;
       }
-      return _spawn(
+      final ok = _spawn(
         _FieldKind.turret,
         x,
         y,
@@ -197,9 +314,11 @@ class CombatFieldLayer extends PositionComponent
         16,
         player: true,
       );
+      if (ok) AudioSettingsService.instance.playSkill();
+      return ok;
     }
     final food = skill == ClassSkill.food;
-    return _spawn(
+    final ok = _spawn(
       food ? _FieldKind.healing : _FieldKind.shield,
       p.position.x,
       p.position.y,
@@ -209,6 +328,8 @@ class CombatFieldLayer extends PositionComponent
       food ? 6 : 12,
       player: true,
     );
+    if (ok) AudioSettingsService.instance.playSkill();
+    return ok;
   }
 
   bool blast(double x, double y, {double radius = 62, double damage = 20}) =>
@@ -294,23 +415,146 @@ class CombatFieldLayer extends PositionComponent
   void _updateOrbit(double dt) {
     final p = game.player!;
     if (!p.hasUpgrade(RunUpgrade.orbit)) return;
-    _orbitPhase = (_orbitPhase + dt * 2.5) % (math.pi * 2);
-    final count = p.hasStudyCircle ? 2 : 1;
+    // 3 sách kích thước 38.4px, bán kính 61.44px, quay 5.0 rad/s và gây sát thương toàn vùng từ nhân vật ra mép ngoài sách
+    _orbitPhase = (_orbitPhase + dt * 5.0) % (math.pi * 2);
+    const count = 3;
+    const orbitRadius = 61.44;
+    const stepAngle = (math.pi * 2) / count;
     for (var i = 0; i < count; i++) {
-      final angle = _orbitPhase + i * math.pi;
+      final angle = _orbitPhase + i * stepAngle;
       _bookPositions[i].setValues(
-        p.position.x + math.cos(angle) * 64,
-        p.position.y + math.sin(angle) * 64,
+        p.position.x + math.cos(angle) * orbitRadius,
+        p.position.y + math.sin(angle) * orbitRadius,
       );
     }
     _orbitTick -= dt;
     if (_orbitTick > 0) return;
-    _orbitTick = 0.6;
-    for (var i = 0; i < count; i++) {
-      final point = _bookPositions[i];
-      _damageCircle(point.x, point.y, 14, 12 * p.damageMultiplier);
-    }
+    _orbitTick = 0.55;
+    _damageCircle(
+      p.position.x,
+      p.position.y,
+      orbitRadius + 21.0,
+      12 * p.damageMultiplier,
+    );
     if (p.hasStudyCircle) p.restoreBrainpower(1);
+  }
+
+  /// Sét đánh phòng Lab: mỗi 3 giây giật sét 1 mục tiêu gần nhất (28 ST),
+  /// sau đó lan tối đa 5 mục tiêu gần vật đầu tiên với 50% sát thương (14 ST).
+  void _updateLabLightning(double dt) {
+    for (final s in _boltSegments) {
+      if (s.active) {
+        s.life -= dt;
+        if (s.life <= 0) s.active = false;
+      }
+    }
+    for (final v in _spriteEffects) {
+      if (v.active) {
+        v.life -= dt;
+        if (v.life <= 0) v.active = false;
+      }
+    }
+
+    final p = game.player!;
+    if (!p.hasUpgrade(RunUpgrade.labLightning)) return;
+    _lightningTimer -= dt;
+    if (_lightningTimer > 0) return;
+
+    const maxRangeSq = 420.0 * 420.0;
+    double bestDistSq = maxRangeSq;
+    double? tx, ty;
+    dynamic primaryTarget;
+    for (final e in game.enemies) {
+      if (!e.isMounted || e.isDead || e.isVanishing) continue;
+      final dx = e.position.x - p.position.x;
+      final dy = e.position.y - p.position.y;
+      final dSq = dx * dx + dy * dy;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        tx = e.position.x;
+        ty = e.position.y;
+        primaryTarget = e;
+      }
+    }
+    final b = game.boss;
+    if (b != null && b.isMounted && !b.isDead) {
+      final dx = b.position.x - p.position.x;
+      final dy = b.position.y - p.position.y;
+      final dSq = dx * dx + dy * dy;
+      if (dSq < bestDistSq) {
+        tx = b.position.x;
+        ty = b.position.y;
+        primaryTarget = b;
+      }
+    }
+    if (primaryTarget == null || tx == null || ty == null) {
+      _lightningTimer = 0.25;
+      return;
+    }
+
+    _lightningTimer = 3.0;
+    final primaryDamage = 28.0 * p.damageMultiplier;
+    final chainDamage = primaryDamage * 0.5; // Sát thương lan giảm còn 50%
+
+    // Đánh mục tiêu đầu tiên (100% ST)
+    if (primaryTarget == b) {
+      b!.takeDamage(primaryDamage);
+    } else {
+      _push.setValues(tx - p.position.x, ty - p.position.y);
+      primaryTarget.takeDamage(primaryDamage, _push, knockbackDistance: 4.0);
+    }
+    _spawnBolt(p.position.x, p.position.y - 12, tx, ty, isPrimary: true);
+    _spawnSpriteVfx(tx, ty - 14, size: 108, duration: 0.36, isNova: false);
+    AudioSettingsService.instance.playLightning();
+
+    // Tìm tối đa 5 mục tiêu gần nhất quanh mục tiêu đầu tiên để sét đánh lan
+    const chainRangeSq = 185.0 * 185.0;
+    final candidates = <(double distSq, dynamic target, double x, double y)>[];
+    for (final e in game.enemies) {
+      if (identical(e, primaryTarget) || !e.isMounted || e.isDead || e.isVanishing) {
+        continue;
+      }
+      final dx = e.position.x - tx;
+      final dy = e.position.y - ty;
+      final dSq = dx * dx + dy * dy;
+      if (dSq <= chainRangeSq) {
+        candidates.add((dSq, e, e.position.x, e.position.y));
+      }
+    }
+    if (b != null && !identical(b, primaryTarget) && b.isMounted && !b.isDead) {
+      final dx = b.position.x - tx;
+      final dy = b.position.y - ty;
+      final dSq = dx * dx + dy * dy;
+      if (dSq <= chainRangeSq) {
+        candidates.add((dSq, b, b.position.x, b.position.y));
+      }
+    }
+    candidates.sort((a, c) => a.$1.compareTo(c.$1));
+
+    final chainLimit = math.min(5, candidates.length);
+    for (var i = 0; i < chainLimit; i++) {
+      final item = candidates[i];
+      final target = item.$2;
+      final cx = item.$3;
+      final cy = item.$4;
+      if (target == b) {
+        b!.takeDamage(chainDamage);
+      } else {
+        _push.setValues(cx - tx, cy - ty);
+        target.takeDamage(chainDamage, _push, knockbackDistance: 2.0);
+      }
+      _spawnBolt(tx, ty, cx, cy, isPrimary: false);
+      _spawnSpriteVfx(cx, cy - 10, size: 76, duration: 0.32, isNova: false);
+    }
+  }
+
+  /// Nổ bài tập nhóm: tạo vòng nổ lan gọn hơn (bán kính 62px) khi hạ gục quái (14 ST)
+  void triggerNovaBurst(double x, double y) {
+    final p = game.player;
+    if (p == null || !p.hasUpgrade(RunUpgrade.novaBurst)) return;
+    _damageCircle(x, y, 62.0, 14.0 * p.damageMultiplier);
+    _spawnSpriteVfx(x, y, size: 112, duration: 0.34, isNova: true);
+    AudioSettingsService.instance.playExplosion();
   }
 
   @override
@@ -324,6 +568,7 @@ class CombatFieldLayer extends PositionComponent
     }
     final p = game.player!;
     _updateOrbit(dt);
+    _updateLabLightning(dt);
     for (var i = 0; i < capacity; i++) {
       final f = _fields[i];
       if (!f.active) continue;
@@ -489,12 +734,67 @@ class CombatFieldLayer extends PositionComponent
     }
     final p = game.player;
     if (p != null && !game.isGameOver && p.hasUpgrade(RunUpgrade.orbit)) {
-      for (var i = 0; i < (p.hasStudyCircle ? 2 : 1); i++) {
+      for (var i = 0; i < 3; i++) {
         final point = _bookPositions[i];
         canvas.save();
-        canvas.translate(point.x - 12, point.y - 12);
+        canvas.translate(point.x - 19.2, point.y - 19.2);
         _book?.render(canvas, size: _bookSize, overridePaint: _spritePaint);
         canvas.restore();
+      }
+    }
+    // Vẽ tia sét chính & tia sét lan răng cưa
+    for (final s in _boltSegments) {
+      if (!s.active) continue;
+      final dx = s.x2 - s.x1;
+      final dy = s.y2 - s.y1;
+      final len = math.sqrt(dx * dx + dy * dy).clamp(1.0, 1000.0);
+      final nx = -dy / len;
+      final ny = dx / len;
+      final jitter = s.isPrimary ? 13.0 : 9.0;
+      final p1x = s.x1 + dx * 0.33 + nx * jitter;
+      final p1y = s.y1 + dy * 0.33 + ny * jitter;
+      final p2x = s.x1 + dx * 0.67 - nx * jitter;
+      final p2y = s.y1 + dy * 0.67 - ny * jitter;
+      final path = Path()
+        ..moveTo(s.x1, s.y1)
+        ..lineTo(p1x, p1y)
+        ..lineTo(p2x, p2y)
+        ..lineTo(s.x2, s.y2);
+      canvas.drawPath(path, _lightningGlowPaint);
+      canvas.drawPath(
+        path,
+        s.isPrimary ? _lightningPaint : _lightningChainPaint,
+      );
+      canvas.drawPath(path, _lightningCorePaint);
+    }
+    // Vẽ hiệu ứng pixel 4 frame cho Sét đánh & Vụ nổ
+    for (final v in _spriteEffects) {
+      if (!v.active) continue;
+      final frames = v.isNova ? _novaFrames : _lightningFrames;
+      final progress = (1.0 - v.life / v.duration).clamp(0.0, 0.999);
+      if (frames.isNotEmpty) {
+        final idx = (progress * frames.length).floor().clamp(
+          0,
+          frames.length - 1,
+        );
+        final half = v.size * 0.5;
+        _vfxPos.setValues(v.x - half, v.y - half);
+        _vfxSize.setValues(v.size, v.size);
+        frames[idx].render(
+          canvas,
+          position: _vfxPos,
+          size: _vfxSize,
+          overridePaint: _spritePaint,
+        );
+      } else if (v.isNova) {
+        _novaPaint.color = GameConstants.pixelOrange.withValues(
+          alpha: (1.0 - progress) * 0.9,
+        );
+        canvas.drawCircle(
+          Offset(v.x, v.y),
+          14.0 + 48.0 * progress,
+          _novaPaint,
+        );
       }
     }
   }

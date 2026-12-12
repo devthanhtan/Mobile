@@ -47,8 +47,8 @@ class _GameHelpDialogState extends State<GameHelpDialog> {
       tips: [
         'Chạm khung nhân vật ở góc trái để mở Kho. Chọn trang bị và vật phẩm ĐRL cho nhân vật.',
         'Cửa hàng chỉ mua và nâng cấp. Đồ mua nằm trong Kho; mỗi món chỉ trang bị cho một nhân vật. Tháo ở lớp cũ trước khi chuyển sang lớp khác.',
-        'Đến gần đồng đội, nhấn Tương tác để đổi lớp. Mỗi lớp có hai vũ khí và một kỹ năng riêng.',
-        'Nhấn Màn chơi hoặc vào cổng để chọn map. Nếu còn trận dở, chọn Tiếp tục trận cũ hoặc Chơi lượt mới.',
+        'Đến gần đồng đội, nhấn Tương tác để đổi lớp. Mỗi lớp có một vũ khí đặc trưng và một kỹ năng riêng.',
+        'Nhấn Màn chơi hoặc vào cổng để chọn map và bắt đầu trận mới.',
       ],
     ),
     (
@@ -56,8 +56,8 @@ class _GameHelpDialogState extends State<GameHelpDialog> {
       icon: Icons.sports_esports_rounded,
       tips: [
         'Kéo cần trái để di chuyển. Giữ nút Bắn bên phải để tấn công.',
-        'AUTO tự ngắm quái trong tầm. Tắt AUTO để kéo nút Bắn theo hướng muốn ngắm.',
-        'Nhấn tia sét để Dash né đòn. Nút vũ khí nhỏ dùng đổi giữa hai món; Laptop cần giữ Bắn để nạp laser, Giáo trình đánh ở cự ly gần.',
+        'Vũ khí tự động ngắm mục tiêu gần nhất trong tầm khi bạn giữ nút Bắn.',
+        'Nhấn tia sét để Dash né đòn.',
         'Kỹ năng: IT đặt laptop hỗ trợ; Thực phẩm tạo vùng hồi phục; Kinh tế tạo lá chắn phản đòn. Kỹ năng tốn Chất Xám và có hồi chiêu.',
         'Cài đặt → Điều khiển: kéo vị trí, đổi kích thước và đặt chồng nút theo ý bạn rồi Lưu.',
       ],
