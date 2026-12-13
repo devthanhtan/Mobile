@@ -51,7 +51,8 @@ class HuitDeadlineGame extends FlameGame
   double get combatSeconds => session.seconds;
   RunEvent? get activeEvent => session.activeEvent;
   bool get isChoosingEvent => session.eventOffer.value != null;
-  bool get isChoosingDecision => isChoosingUpgrade || isChoosingEvent;
+  bool get isChoosingDecision =>
+      isChoosingUpgrade || isChoosingEvent || isShowingBossDialogue;
   bool hasRestoredCheckpoint = false;
   bool bossBackpackOpened = false;
   Vector2? bossRewardPosition;
@@ -83,10 +84,7 @@ class HuitDeadlineGame extends FlameGame
   int get currentUpgradeTarget => _currentUpgradeTarget;
   bool isAwaitingReturnPortal = false;
   int _currentUpgradeTarget = 0;
-  bool _resumeAfterUpgrade = false;
-  bool _uiPausedBeforeUpgrade = false;
-  bool _resumeAfterBossDialogue = false;
-  bool _uiPausedBeforeBossDialogue = false;
+  final Set<String> _pauseReasons = {};
   final bool enableBossDialogue;
   final ValueNotifier<bool> showBossDialogueNotifier = ValueNotifier(false);
   final ValueNotifier<List<RunUpgrade>> upgradeChoicesNotifier = ValueNotifier(
@@ -124,6 +122,17 @@ class HuitDeadlineGame extends FlameGame
     GameConstants.arenaWidth * 0.5,
     GameConstants.arenaHeight * 0.5,
   );
+  // Chuỗi cảnh quay Boss:
+  // 0=theo người chơi, 1=trượt camera về trung tâm map, 2=Boss xuất hiện + VFX triệu hồi,
+  // 3=hội thoại RPG, 4=Boss đứng yên 1 nhịp sau thoại, 5=camera trượt về người chơi (Boss vẫn đứng yên)
+  int _bossCamPhase = 0;
+  double _bossCamPanProgress = 0.0;
+  double _bossEntranceHoldTimer = 0.0;
+  double _bossPostDialogueHoldTimer = 0.0;
+  double _bossSpawnX = GameConstants.arenaWidth * 0.5;
+  double _bossSpawnY = GameConstants.arenaHeight * 0.5;
+  bool _pendingBossDialogue = false;
+  bool get isBossCinematicActive => _bossCamPhase != 0;
 
   // Bộ đệm biên khung nhìn camera cho viewport culling (cập nhật 1 lần/frame)
   double camLeft = 0.0;
@@ -571,8 +580,60 @@ class HuitDeadlineGame extends FlameGame
   void _syncCameraToPlayer(double dt) {
     camera.viewfinder.anchor = Anchor.center;
     final activePlayer = _player;
-    double tx = activePlayer?.position.x ?? (GameConstants.arenaWidth * 0.5);
-    double ty = activePlayer?.position.y ?? (GameConstants.arenaHeight * 0.5);
+    double px = activePlayer?.position.x ?? (GameConstants.arenaWidth * 0.5);
+    double py = activePlayer?.position.y ?? (GameConstants.arenaHeight * 0.5);
+    double tx = px;
+    double ty = py;
+
+    // Cập nhật chuỗi camera Boss: trượt tới trung tâm -> Boss xuất hiện -> thoại -> đứng yên -> trượt về nhân vật
+    final activeBoss = _boss;
+    if (_bossCamPhase != 0) {
+      if (_bossCamPhase == 1) {
+        _bossCamPanProgress = (_bossCamPanProgress + dt / 0.95).clamp(0.0, 1.0);
+        if (_bossCamPanProgress >= 1.0) {
+          // Camera đã trượt tới trung tâm map -> lúc này Boss mới xuất hiện
+          _spawnStageBoss();
+          _bossCamPhase = 2;
+          _bossEntranceHoldTimer = 1.25;
+        }
+      } else if (_bossCamPhase == 2) {
+        _bossEntranceHoldTimer -= dt;
+        if (_bossEntranceHoldTimer <= 0) {
+          if (_pendingBossDialogue) {
+            _pendingBossDialogue = false;
+            _bossCamPhase = 3;
+            _openBossDialogue();
+          } else {
+            _bossCamPhase = 4;
+            _bossPostDialogueHoldTimer = 0.35;
+          }
+        }
+      } else if (_bossCamPhase == 4) {
+        _bossPostDialogueHoldTimer -= dt;
+        if (_bossPostDialogueHoldTimer <= 0) {
+          _bossCamPhase = 5;
+        }
+      } else if (_bossCamPhase == 5) {
+        _bossCamPanProgress = (_bossCamPanProgress - dt / 0.78).clamp(0.0, 1.0);
+        if (_bossCamPanProgress <= 0.0) {
+          _bossCamPhase = 0;
+        }
+      }
+
+      if (_bossCamPhase != 0) {
+        final targetX =
+            (activeBoss != null && activeBoss.isMounted && !activeBoss.isDead)
+            ? activeBoss.position.x
+            : _bossSpawnX;
+        final targetY =
+            (activeBoss != null && activeBoss.isMounted && !activeBoss.isDead)
+            ? activeBoss.position.y
+            : _bossSpawnY;
+        final eased = Curves.easeInOutCubic.transform(_bossCamPanProgress);
+        tx = px + (targetX - px) * eased;
+        ty = py + (targetY - py) * eased;
+      }
+    }
 
     if (_shakeTimer > 0 && dt > 0) {
       _shakeTimer = math.max(0.0, _shakeTimer - dt);
@@ -946,10 +1007,10 @@ class HuitDeadlineGame extends FlameGame
             ((1 + .09 * ((_player?.upgradeCount ?? 0) + loadout.buffs.length)) *
                 session.spawnScale);
       }
-    } else if (!_bossSpawned) {
+    } else if (!_bossSpawned && _bossCamPhase == 0) {
       _bossIntroDelayTimer -= dt;
       if (_bossIntroDelayTimer <= 0) {
-        _spawnStageBoss();
+        _beginBossCinematic();
       }
     }
   }
@@ -1058,6 +1119,25 @@ class HuitDeadlineGame extends FlameGame
     }
   }
 
+  void _beginBossCinematic() {
+    if (_bossSpawned || _bossCamPhase != 0) {
+      return;
+    }
+    showBossWarningNotifier.value = false;
+    clearPlayerInput();
+    _bossSpawnX = GameConstants.arenaWidth * 0.5;
+    _bossSpawnY = GameConstants.arenaHeight * 0.5;
+    _bossCamPhase = 1;
+    _bossCamPanProgress = 0.0;
+    _bossEntranceHoldTimer = 0.0;
+    _bossPostDialogueHoldTimer = 0.0;
+    _pendingBossDialogue =
+        enableBossDialogue &&
+        selectedStage.bossDialogues.isNotEmpty &&
+        !isGameOver &&
+        !isVictory;
+  }
+
   void _spawnStageBoss() {
     if (_bossSpawned) {
       return;
@@ -1065,26 +1145,8 @@ class HuitDeadlineGame extends FlameGame
     _bossSpawned = true;
     showBossWarningNotifier.value = false;
 
-    final activePlayer = _player;
-    const centerX = GameConstants.arenaWidth * 0.5;
-    const centerY = GameConstants.arenaHeight * 0.5;
-    const bossMargin =
-        GameConstants.arenaPlayableMargin + GameConstants.bossSize * 0.45;
-    const maxBossX = GameConstants.arenaWidth - bossMargin;
-    const maxBossY = GameConstants.arenaHeight - bossMargin;
-    double bx = centerX;
-    double by = centerY;
-
-    if (activePlayer != null) {
-      final dx = activePlayer.position.x - centerX;
-      final dy = activePlayer.position.y - centerY;
-      // Nếu người chơi đứng gần giữa phòng, đẩy vị trí spawn Boss sang phía rộng hơn để tránh đè lên người chơi
-      if (dx * dx + dy * dy < 220.0 * 220.0) {
-        final offsetX = activePlayer.position.x <= centerX ? 250.0 : -250.0;
-        bx = (activePlayer.position.x + offsetX).clamp(bossMargin, maxBossX);
-        by = activePlayer.position.y.clamp(bossMargin, maxBossY);
-      }
-    }
+    final bx = _bossSpawnX;
+    final by = _bossSpawnY;
 
     final bossComp = BossComponent(
       position: Vector2(bx, by),
@@ -1098,51 +1160,66 @@ class HuitDeadlineGame extends FlameGame
     bossMaxHpNotifier.value = bossComp.maxHp;
     bossHpNotifier.value = bossComp.hp;
     world.add(bossComp);
-    triggerScreenShake(intensity: 11.0, duration: 0.35);
-    if (enableBossDialogue &&
-        selectedStage.bossDialogues.isNotEmpty &&
-        !isGameOver &&
-        !isVictory) {
-      _openBossDialogue();
+    combatFields.spawnBossEntranceVfx(bx, by);
+    triggerScreenShake(intensity: 11.0, duration: 0.45);
+  }
+
+  /// Đăng ký lý do tạm dừng tập trung (chống kẹt Pause khi nhiều overlay chồng nhau)
+  void addPauseReason(String reason) {
+    _pauseReasons.add(reason);
+    clearPlayerInput();
+    isPausedByUi = true;
+    pauseEngine();
+  }
+
+  /// Gỡ lý do tạm dừng; tự động tiếp tục trận ngay khi không còn overlay nào giữ khóa
+  void removePauseReason(String reason) {
+    _pauseReasons.remove(reason);
+    clearPlayerInput();
+    if (_pauseReasons.isEmpty) {
+      isPausedByUi = false;
+      if (!isGameOver && !isVictory) {
+        resumeEngine();
+      }
     }
   }
 
   void _openBossDialogue() {
     if (showBossDialogueNotifier.value) return;
-    _resumeAfterBossDialogue = !paused && !isPausedByUi;
-    _uiPausedBeforeBossDialogue = isPausedByUi;
-    clearPlayerInput();
-    isPausedByUi = true;
-    pauseEngine();
+    addPauseReason('boss_dialogue');
     showBossDialogueNotifier.value = true;
   }
 
   void dismissBossDialogue() {
     if (!showBossDialogueNotifier.value) return;
     showBossDialogueNotifier.value = false;
-    isPausedByUi = _uiPausedBeforeBossDialogue;
-    clearPlayerInput();
-    if (_resumeAfterBossDialogue && !isGameOver && !isVictory) {
-      resumeEngine();
+    if (_bossCamPhase == 3) {
+      // Sau khi xong thoại, Boss đứng yên 1 nhịp ngắn rồi camera mới trượt về nhân vật
+      _bossCamPhase = 4;
+      _bossPostDialogueHoldTimer = 0.38;
     }
+    removePauseReason('boss_dialogue');
   }
 
   void setMoveDirection(Vector2 direction) {
-    if (isChoosingDecision) return;
+    if (isChoosingDecision || isBossCinematicActive) return;
     _player?.setMoveDirection(direction);
   }
 
   void setShooting(bool active, {Vector2? aimDirection}) {
-    if (isChoosingDecision) return;
+    if (isChoosingDecision || isBossCinematicActive) return;
     _player?.setShooting(active, aimDirection: aimDirection);
   }
 
   bool triggerDash() {
-    if (isChoosingDecision) return false;
+    if (isChoosingDecision || isBossCinematicActive) return false;
     return _player?.triggerDash() ?? false;
   }
 
-  bool triggerClassSkill() => _player?.triggerClassSkill() ?? false;
+  bool triggerClassSkill() {
+    if (isChoosingDecision || isBossCinematicActive) return false;
+    return _player?.triggerClassSkill() ?? false;
+  }
 
   void switchWeapon() {
     if (isChoosingDecision) return;
@@ -1208,16 +1285,7 @@ class HuitDeadlineGame extends FlameGame
         killCount < nextUpgradeTarget) {
       return;
     }
-    _currentUpgradeTarget = nextUpgradeTarget;
-    _resumeAfterUpgrade = !paused && !isPausedByUi;
-    _uiPausedBeforeUpgrade = isPausedByUi;
-    clearPlayerInput();
-    isPausedByUi = true;
-    pauseEngine();
-    if (playSound) {
-      AudioSettingsService.instance.playBuffReady();
-    }
-    // Ưu tiên phối hợp cả 2 nhóm: Kỹ năng phụ trợ diệt quái & Buff chỉ số
+    // Lọc danh sách thẻ trước khi tạm dừng; nếu rỗng thì bỏ qua để không bao giờ kẹt Pause
     final skillPool =
         RunUpgrade.values
             .where((u) => !p.hasUpgrade(u) && u.isSkill)
@@ -1235,7 +1303,13 @@ class HuitDeadlineGame extends FlameGame
     while (picked.length < 3 && rest.isNotEmpty) {
       picked.add(rest.removeLast());
     }
+    if (picked.isEmpty) return;
     picked.shuffle(_rng);
+    _currentUpgradeTarget = nextUpgradeTarget;
+    addPauseReason('upgrade');
+    if (playSound) {
+      AudioSettingsService.instance.playBuffReady();
+    }
     upgradeChoicesNotifier.value = List.unmodifiable(picked);
   }
 
@@ -1344,11 +1418,9 @@ class HuitDeadlineGame extends FlameGame
       return false;
     }
     if (!_player!.applyRunUpgrade(upgrade)) return false;
-    clearPlayerInput();
-    isPausedByUi = _uiPausedBeforeUpgrade;
     upgradeChoicesNotifier.value = const [];
     unawaited(session.saveCheckpoint());
-    if (_resumeAfterUpgrade) resumeEngine();
+    removePauseReason('upgrade');
     return true;
   }
 
@@ -1511,10 +1583,18 @@ class HuitDeadlineGame extends FlameGame
     lastAvgUpdateMs = 0;
     isGameOver = false;
     isVictory = false;
+    _pauseReasons.clear();
     isPausedByUi = false;
     isBossPhase = false;
     _bossSpawned = false;
     _bossIntroDelayTimer = 0.0;
+    _bossCamPhase = 0;
+    _bossCamPanProgress = 0.0;
+    _bossEntranceHoldTimer = 0.0;
+    _bossPostDialogueHoldTimer = 0.0;
+    _bossSpawnX = GameConstants.arenaWidth * 0.5;
+    _bossSpawnY = GameConstants.arenaHeight * 0.5;
+    _pendingBossDialogue = false;
     _enemySpawnTimer = 0.8;
     elapsedSurvivalSeconds = 0.0;
     _lastDisplayedSurvivalSeconds = survivalDurationSeconds.ceil();
@@ -1529,10 +1609,6 @@ class HuitDeadlineGame extends FlameGame
     bossHintNotifier.value = '';
     classSkillCooldownNotifier.value = 0;
     classSkillAvailableNotifier.value = true;
-    _resumeAfterUpgrade = false;
-    _uiPausedBeforeUpgrade = false;
-    _resumeAfterBossDialogue = false;
-    _uiPausedBeforeBossDialogue = false;
     showBossDialogueNotifier.value = false;
     upgradeChoicesNotifier.value = const [];
     selectedUpgradeNotifier.value = null;
@@ -1579,7 +1655,9 @@ class HuitDeadlineGame extends FlameGame
     KeyEvent event,
     Set<LogicalKeyboardKey> keysPressed,
   ) {
-    if (isPausedByUi || isChoosingDecision) return KeyEventResult.handled;
+    if (isPausedByUi || isChoosingDecision || isBossCinematicActive) {
+      return KeyEventResult.handled;
+    }
     final key = event.logicalKey;
     final isMoveKey =
         key == LogicalKeyboardKey.keyW ||

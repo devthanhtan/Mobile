@@ -68,21 +68,17 @@ class _GameScreenState extends State<GameScreen> {
     setState(() {
       _isPaused = !_isPaused;
       if (_isPaused) {
-        _game.clearPlayerInput();
+        _game.addPauseReason('manual');
+      } else {
+        _game.removePauseReason('manual');
       }
-      _game.isPausedByUi = _isPaused;
-      _game.paused = _isPaused;
     });
   }
 
   Future<void> _openGameDialog() async {
     if (_dialogOpen || _game.isChoosingDecision) return;
     _dialogOpen = true;
-    final wasPaused = _game.paused;
-    final wasUiPaused = _game.isPausedByUi;
-    _game.clearPlayerInput();
-    _game.isPausedByUi = true;
-    _game.pauseEngine();
+    _game.addPauseReason('settings');
     SettingsAction? action;
     try {
       await _game.bankCoins();
@@ -95,9 +91,7 @@ class _GameScreenState extends State<GameScreen> {
     } finally {
       _dialogOpen = false;
       if (mounted && action == null) {
-        _game.clearPlayerInput();
-        _game.isPausedByUi = wasUiPaused;
-        if (!wasPaused) _game.resumeEngine();
+        _game.removePauseReason('settings');
       }
     }
     if (mounted && action == SettingsAction.lobby) {
@@ -131,10 +125,7 @@ class _GameScreenState extends State<GameScreen> {
   Future<void> _returnToLobby({bool confirm = true}) async {
     if (_returningToLobby || _dialogOpen) return;
     _returningToLobby = true;
-    final wasPaused = _game.paused, wasUiPaused = _game.isPausedByUi;
-    _game.clearPlayerInput();
-    _game.isPausedByUi = true;
-    _game.pauseEngine();
+    _game.addPauseReason('return_lobby');
     bool leaving = false;
     try {
       if (confirm &&
@@ -168,8 +159,7 @@ class _GameScreenState extends State<GameScreen> {
     } finally {
       if (mounted && !leaving) {
         _returningToLobby = false;
-        _game.isPausedByUi = wasUiPaused;
-        if (!wasPaused) _game.resumeEngine();
+        _game.removePauseReason('return_lobby');
       }
     }
   }
@@ -1283,11 +1273,7 @@ class _GameScreenState extends State<GameScreen> {
   Future<void> _openSandboxBuffPanel() async {
     if (!widget.runMode.name.contains('sandbox') || _dialogOpen) return;
     _dialogOpen = true;
-    final wasPaused = _game.paused;
-    final wasUiPaused = _game.isPausedByUi;
-    _game.clearPlayerInput();
-    _game.isPausedByUi = true;
-    _game.pauseEngine();
+    _game.addPauseReason('sandbox_panel');
     try {
       await showDialog<void>(
         context: context,
@@ -1532,9 +1518,7 @@ class _GameScreenState extends State<GameScreen> {
     } finally {
       _dialogOpen = false;
       if (mounted) {
-        _game.clearPlayerInput();
-        _game.isPausedByUi = wasUiPaused;
-        if (!wasPaused) _game.resumeEngine();
+        _game.removePauseReason('sandbox_panel');
       }
     }
   }
@@ -1958,10 +1942,12 @@ class _BossDialogueOverlay extends StatefulWidget {
   State<_BossDialogueOverlay> createState() => _BossDialogueOverlayState();
 }
 
-class _BossDialogueOverlayState extends State<_BossDialogueOverlay> {
+class _BossDialogueOverlayState extends State<_BossDialogueOverlay>
+    with SingleTickerProviderStateMixin {
   int _index = 0;
   int _visibleChars = 0;
   Timer? _typingTimer;
+  late final AnimationController _arrowController;
 
   List<BossDialogueLine> get _lines => widget.stage.bossDialogues;
   BossDialogueLine get _current => _lines[_index];
@@ -1970,6 +1956,10 @@ class _BossDialogueOverlayState extends State<_BossDialogueOverlay> {
   @override
   void initState() {
     super.initState();
+    _arrowController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 700),
+    )..repeat(reverse: true);
     _startTyping();
   }
 
@@ -2012,7 +2002,70 @@ class _BossDialogueOverlayState extends State<_BossDialogueOverlay> {
   @override
   void dispose() {
     _typingTimer?.cancel();
+    _arrowController.dispose();
     super.dispose();
+  }
+
+  Widget _buildCharacterPortrait({
+    required String assetPath,
+    required bool isActive,
+    required Color accentColor,
+    required double size,
+  }) {
+    final image = Image.asset(
+      assetPath,
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.none,
+    );
+
+    return AnimatedSlide(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      offset: isActive ? const Offset(0, -0.04) : const Offset(0, 0.03),
+      child: AnimatedScale(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        scale: isActive ? 1.07 : 0.92,
+        alignment: Alignment.bottomCenter,
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 220),
+          opacity: isActive ? 1.0 : 0.42,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (isActive)
+                Container(
+                  width: size * 0.84,
+                  height: size * 0.84,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [
+                        accentColor.withValues(alpha: 0.34),
+                        accentColor.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ColorFiltered(
+                colorFilter: isActive
+                    ? const ColorFilter.mode(
+                        Colors.transparent,
+                        BlendMode.dst,
+                      )
+                    : ColorFilter.mode(
+                        Colors.black.withValues(alpha: 0.48),
+                        BlendMode.srcATop,
+                      ),
+                child: image,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -2021,8 +2074,8 @@ class _BossDialogueOverlayState extends State<_BossDialogueOverlay> {
     final line = _current;
     final isBoss = line.isBoss;
     final speakerName = isBoss
-        ? widget.stage.bossName.toUpperCase()
-        : widget.playerClass.name.toUpperCase();
+        ? widget.stage.bossName
+        : widget.playerClass.name;
     final accent = isBoss
         ? GameConstants.hudDangerColor
         : widget.playerClass.themeColor;
@@ -2030,170 +2083,270 @@ class _BossDialogueOverlayState extends State<_BossDialogueOverlay> {
       0,
       _visibleChars.clamp(0, line.text.length),
     );
+    final isLastLine = _index + 1 >= _lines.length;
 
     return GestureDetector(
       key: const Key('boss_dialogue_overlay'),
       behavior: HitTestBehavior.opaque,
       onTap: _advance,
-      child: ColoredBox(
-        color: Colors.black.withValues(alpha: 0.62),
-        child: SafeArea(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 740),
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
-                  decoration: GameConstants.hudPixelBoxDecoration(
-                    color: GameConstants.pixelInk.withValues(alpha: 0.96),
-                    borderColor: accent,
-                    borderWidth: 2.6,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final screenH = constraints.maxHeight;
+          final portraitSize = (screenH * 0.44).clamp(112.0, 184.0);
+          final boxBottom = 10.0;
+          final boxMinHeight = (screenH * 0.28).clamp(98.0, 126.0);
+          final sideInset = (portraitSize * 0.68).clamp(84.0, 134.0);
+
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              // Lớp phủ mờ nhẹ phía dưới để giữ cảnh Boss rõ nét ở phía trên
+              IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.0, 0.48, 1.0],
+                      colors: [
+                        Colors.black.withValues(alpha: 0.14),
+                        Colors.black.withValues(alpha: 0.24),
+                        Colors.black.withValues(alpha: 0.72),
+                      ],
+                    ),
                   ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      // Chân dung Sinh viên (bên trái)
-                      AnimatedOpacity(
-                        duration: const Duration(milliseconds: 160),
-                        opacity: isBoss ? 0.35 : 1.0,
-                        child: Container(
-                          width: 84,
-                          height: 84,
-                          padding: const EdgeInsets.all(6),
-                          decoration: BoxDecoration(
-                            color: GameConstants.pixelPanelDark,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: !isBoss
-                                  ? widget.playerClass.themeColor
-                                  : GameConstants.cardBorderColor,
-                              width: !isBoss ? 2.6 : 1.2,
+                ),
+              ),
+
+              // Hộp thoại phong cách Visual Novel (nằm ngang dưới đáy)
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: boxBottom,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: 840,
+                      minHeight: boxMinHeight,
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0xDE0C1A33),
+                              Color(0xF2071021),
+                            ],
+                          ),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.16),
+                            width: 1.0,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.55),
+                              blurRadius: 18,
+                              offset: const Offset(0, 6),
                             ),
-                          ),
-                          child: Image.asset(
-                            widget.playerClass.spriteAssetPath,
-                            fit: BoxFit.contain,
-                            filterQuality: FilterQuality.none,
-                          ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(width: 16),
-                      // Nội dung đối thoại ở giữa (chữ to, rõ nét)
-                      Expanded(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    speakerName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: GameConstants.hudTextStyle(
-                                      fontSize: 16,
-                                      color: accent,
-                                      fontWeight: FontWeight.w900,
-                                      letterSpacing: 0.6,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                InkWell(
-                                  key: const Key('boss_dialogue_skip'),
-                                  onTap: () {
-                                    _typingTimer?.cancel();
-                                    widget.onFinished();
-                                  },
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white10,
-                                      borderRadius: BorderRadius.circular(5),
-                                      border: Border.all(color: Colors.white30),
-                                    ),
-                                    child: const Text(
-                                      'Bỏ qua',
-                                      style: TextStyle(
-                                        color: Colors.white70,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 74),
-                              child: Text(
-                                shownText,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 17.0,
-                                  height: 1.4,
-                                  fontWeight: FontWeight.w500,
+                            // Viền sáng trên cùng theo màu nhân vật đang nói
+                            Container(
+                              height: 2.2,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    accent.withValues(alpha: 0.25),
+                                    accent.withValues(alpha: 0.95),
+                                    accent.withValues(alpha: 0.25),
+                                  ],
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 8),
-                            Align(
-                              alignment: Alignment.bottomRight,
-                              child: Text(
-                                _isLineComplete
-                                    ? (_index + 1 < _lines.length
-                                          ? 'Chạm để tiếp tục ▶'
-                                          : 'Chạm để chiến đấu ⚔')
-                                    : 'Chạm để hiện hết…',
-                                style: TextStyle(
-                                  color: accent.withValues(alpha: 0.95),
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                ),
+                            Padding(
+                              padding: EdgeInsets.fromLTRB(
+                                sideInset,
+                                10,
+                                sideInset,
+                                12,
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  // Hàng tiêu đề: Tên nhân vật đang nói + nút Bỏ qua gọn gàng
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          speakerName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: GameConstants.hudTextStyle(
+                                            fontSize: 16.5,
+                                            color: accent,
+                                            fontWeight: FontWeight.w900,
+                                            letterSpacing: 0.6,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      InkWell(
+                                        key: const Key('boss_dialogue_skip'),
+                                        borderRadius: BorderRadius.circular(14),
+                                        onTap: () {
+                                          _typingTimer?.cancel();
+                                          widget.onFinished();
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white.withValues(
+                                              alpha: 0.08,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              14,
+                                            ),
+                                            border: Border.all(
+                                              color: Colors.white.withValues(
+                                                alpha: 0.25,
+                                              ),
+                                            ),
+                                          ),
+                                          child: const Text(
+                                            'Bỏ qua ⏭',
+                                            style: TextStyle(
+                                              color: Colors.white70,
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 5),
+                                  // Đường kẻ mảnh phát sáng phân tách tên và lời thoại
+                                  Container(
+                                    height: 1.4,
+                                    width: double.infinity,
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        colors: [
+                                          accent.withValues(alpha: 0.9),
+                                          Colors.white.withValues(alpha: 0.35),
+                                          Colors.transparent,
+                                        ],
+                                        stops: const [0.0, 0.55, 1.0],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  // Lời thoại rõ nét + mũi tên tiếp tục ở góc dưới phải
+                                  Row(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Expanded(
+                                        child: ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            minHeight: 50,
+                                          ),
+                                          child: Text(
+                                            shownText,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 16.5,
+                                              height: 1.38,
+                                              fontWeight: FontWeight.w500,
+                                              shadows: [
+                                                Shadow(
+                                                  color: Colors.black87,
+                                                  blurRadius: 4,
+                                                  offset: Offset(0, 1),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      AnimatedBuilder(
+                                        animation: _arrowController,
+                                        builder: (context, child) {
+                                          final dy = _isLineComplete
+                                              ? _arrowController.value * 4.5
+                                              : 0.0;
+                                          return Transform.translate(
+                                            offset: Offset(0, dy),
+                                            child: child,
+                                          );
+                                        },
+                                        child: Opacity(
+                                          opacity: _isLineComplete ? 1.0 : 0.3,
+                                          child: Icon(
+                                            isLastLine
+                                                ? Icons
+                                                      .keyboard_double_arrow_down_rounded
+                                                : Icons
+                                                      .keyboard_arrow_down_rounded,
+                                            color: accent,
+                                            size: 24,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(width: 16),
-                      // Chân dung Boss (bên phải)
-                      AnimatedOpacity(
-                        duration: const Duration(milliseconds: 160),
-                        opacity: isBoss ? 1.0 : 0.35,
-                        child: Container(
-                          width: 84,
-                          height: 84,
-                          padding: const EdgeInsets.all(6),
-                          decoration: BoxDecoration(
-                            color: GameConstants.pixelPanelDark,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: isBoss
-                                  ? GameConstants.hudDangerColor
-                                  : GameConstants.cardBorderColor,
-                              width: isBoss ? 2.6 : 1.2,
-                            ),
-                          ),
-                          child: Image.asset(
-                            widget.stage.bossAssetPath,
-                            fit: BoxFit.contain,
-                            filterQuality: FilterQuality.none,
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-        ),
+
+              // Nhân vật chính (Sinh viên) đứng bên trái, nổi lên trên hộp thoại
+              Positioned(
+                left: 12,
+                bottom: boxBottom + 6,
+                child: IgnorePointer(
+                  child: _buildCharacterPortrait(
+                    assetPath: widget.playerClass.spriteAssetPath,
+                    isActive: !isBoss,
+                    accentColor: widget.playerClass.themeColor,
+                    size: portraitSize,
+                  ),
+                ),
+              ),
+
+              // Nhân vật phụ / Boss đứng bên phải, nổi lên trên hộp thoại
+              Positioned(
+                right: 12,
+                bottom: boxBottom + 6,
+                child: IgnorePointer(
+                  child: _buildCharacterPortrait(
+                    assetPath: widget.stage.bossAssetPath,
+                    isActive: isBoss,
+                    accentColor: GameConstants.hudDangerColor,
+                    size: portraitSize,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

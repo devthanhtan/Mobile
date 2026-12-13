@@ -773,7 +773,9 @@ class PlayerComponent extends PositionComponent
 
     if (other is EnemyComponent && !other.isDead && !other.isVanishing) {
       takeDamage(other.contactDamage);
-    } else if (other is BossComponent && !other.isDead) {
+    } else if (other is BossComponent &&
+        !other.isDead &&
+        !game.isBossCinematicActive) {
       takeDamage(other.contactDamage);
     } else if (other is BulletComponent &&
         other.isEnemyBullet &&

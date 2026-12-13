@@ -39,7 +39,7 @@ class BossComponent extends PositionComponent
   _BossAnimKey _currentAnimKey = _BossAnimKey.idle;
 
   _BossState _state = _BossState.intro;
-  double _stateTimer = 0.7;
+  double _stateTimer = 1.2;
   double _attackCooldown = 1.6;
   double _hitFlashTimer = 0;
   double _pulseTime = 0;
@@ -264,7 +264,7 @@ class BossComponent extends PositionComponent
   }
 
   void takeDamage(double amount) {
-    if (isDead || _state == _BossState.intro) {
+    if (isDead || _state == _BossState.intro || game.isBossCinematicActive) {
       return;
     }
     final effectiveDamage =
@@ -379,6 +379,12 @@ class BossComponent extends PositionComponent
         size.x * (0.55 + t * 0.35),
         _radialTelegraphPaint,
       );
+    } else if (_state == _BossState.intro) {
+      // Vòng ma pháp triệu hồi phát sáng đỏ-vàng mở rộng khi Boss xuất hiện
+      final t = (1.0 - (_stateTimer / 1.2)).clamp(0.0, 1.0);
+      final ringR = size.x * (0.42 + t * 0.45);
+      canvas.drawCircle(center, ringR, _radialTelegraphPaint);
+      canvas.drawCircle(center, ringR * 0.72, _auraStrokePaint);
     } else if (_state == _BossState.chargeTelegraph) {
       final end = Offset(
         center.dx + _chargeDir.x * 260.0,
@@ -439,9 +445,9 @@ class BossComponent extends PositionComponent
     switch (_state) {
       case _BossState.intro:
         _stateTimer -= dt;
-        final t = (1.0 - (_stateTimer / 0.7)).clamp(0.0, 1.0);
+        final t = (1.0 - (_stateTimer / 1.2)).clamp(0.0, 1.0);
         final eased = Curves.easeOutBack.transform(t);
-        final s = 0.35 + 0.65 * eased;
+        final s = 0.22 + 0.78 * eased;
         scale.setValues(s, s);
         if (_stateTimer <= 0) {
           scale.setValues(1.0, 1.0);
@@ -452,6 +458,10 @@ class BossComponent extends PositionComponent
         return;
 
       case _BossState.chase:
+        // Đứng yên hoàn toàn khi cảnh quay camera Boss / hậu thoại đang chạy
+        if (game.isBossCinematicActive) {
+          return;
+        }
         if (distSq > 16.0) {
           final invDist = 1.0 / math.sqrt(distSq);
           final dirX = dx * invDist;

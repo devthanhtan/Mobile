@@ -62,6 +62,7 @@ class CutsceneScreen extends StatefulWidget {
 class _CutsceneScreenState extends State<CutsceneScreen> {
   int _index = 0;
   bool _finished = false;
+  bool _exitFlashing = false;
   int _visibleChars = 0;
   double _flashOpacity = 0.0;
   Timer? _typeTimer;
@@ -142,6 +143,14 @@ class _CutsceneScreenState extends State<CutsceneScreen> {
     AudioSettingsService.instance.playUiClick();
     if (widget.type == CutsceneType.opening) {
       await CutsceneScreen.markIntroSeen();
+      if (mounted) {
+        // Lóe sáng trắng rực rỡ khi bước qua cổng giấc mơ rồi chuyển sang Sảnh hiện dần
+        setState(() {
+          _exitFlashing = true;
+          _flashOpacity = 1.0;
+        });
+        await Future<void>.delayed(const Duration(milliseconds: 280));
+      }
     }
     if (mounted) widget.onCompleted();
   }
@@ -354,13 +363,15 @@ class _CutsceneScreenState extends State<CutsceneScreen> {
               ),
             ),
           ),
-          // Lớp lóa chuyển cảnh điện ảnh (tự mờ đi sau 550ms)
+          // Lớp lóa chuyển cảnh điện ảnh (lóe trắng nhanh khi vào giấc mơ, tự mờ đi sau 550ms)
           IgnorePointer(
             child: AnimatedOpacity(
               opacity: _flashOpacity,
-              duration: const Duration(milliseconds: 550),
-              curve: Curves.easeOut,
-              child: ColoredBox(color: slide.flashColor),
+              duration: Duration(milliseconds: _exitFlashing ? 220 : 550),
+              curve: _exitFlashing ? Curves.easeIn : Curves.easeOut,
+              child: ColoredBox(
+                color: _exitFlashing ? Colors.white : slide.flashColor,
+              ),
             ),
           ),
         ],

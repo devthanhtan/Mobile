@@ -28,8 +28,13 @@ import 'widgets/navigation_dialog.dart';
 /// đi tới chỗ đồng đội để đổi nhân vật & đi vào cổng mở bản đồ chọn màn
 class MainMenuScreen extends StatefulWidget {
   final LobbyGame? lobbyGameOverride;
+  final bool revealFromFlash;
 
-  const MainMenuScreen({super.key, this.lobbyGameOverride});
+  const MainMenuScreen({
+    super.key,
+    this.lobbyGameOverride,
+    this.revealFromFlash = false,
+  });
 
   @override
   State<MainMenuScreen> createState() => _MainMenuScreenState();
@@ -40,6 +45,14 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
   StageInfo _lastSelectedStage = StageInfo.defaultStage;
   int _highScore = 0;
   bool _isMapOpen = false;
+  late double _entryFlashOpacity = widget.revealFromFlash ? 1.0 : 0.0;
+  bool _showGuidedTour = false;
+
+  // GlobalKey đo chính xác vị trí thật của từng tính năng trong Sảnh để hướng dẫn chỉ thẳng vào
+  final GlobalKey _joystickKey = GlobalKey();
+  final GlobalKey _profileKey = GlobalKey();
+  final GlobalKey _interactKey = GlobalKey();
+  final GlobalKey _topActionsKey = GlobalKey();
 
   @override
   void initState() {
@@ -56,6 +69,41 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
     ProgressionService.instance.init();
     AdventureService.instance.init();
     ControlSettingsService.instance.init();
+    if (widget.revealFromFlash) {
+      // Từ từ tắt lớp lóa sáng trắng trong 1.1s để Sảnh HUIT hiện dần đầy điện ảnh
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        Future<void>.delayed(const Duration(milliseconds: 90), () {
+          if (mounted) setState(() => _entryFlashOpacity = 0.0);
+        });
+      });
+    }
+    _scheduleFirstRunTour();
+  }
+
+  Future<void> _scheduleFirstRunTour() async {
+    if (widget.lobbyGameOverride != null) return;
+    final shouldShow = await GameHelpDialog.shouldShowFirstRun();
+    if (!shouldShow || !mounted) return;
+    // Nếu vừa chuyển cảnh từ giấc mơ, đợi Sảnh hiện rõ xong rồi mới bật hướng dẫn chỉ điểm
+    if (widget.revealFromFlash) {
+      await Future<void>.delayed(const Duration(milliseconds: 1150));
+    } else {
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+    }
+    if (!mounted || _isMapOpen) return;
+    _lobbyGame.setMoveDirection(Vector2.zero());
+    _lobbyGame.pauseEngine();
+    setState(() => _showGuidedTour = true);
+  }
+
+  Future<void> _finishGuidedTour() async {
+    await GameHelpDialog.markSeen();
+    if (!mounted) return;
+    setState(() => _showGuidedTour = false);
+    if (!_isMapOpen) {
+      _lobbyGame.setMoveDirection(Vector2.zero());
+      _lobbyGame.resumeEngine();
+    }
   }
 
   Future<void> _loadHighScore() async {
@@ -367,6 +415,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
                     children: [
                       // Góc trên trái: Thẻ hồ sơ sinh viên HUIT
                       RepaintBoundary(
+                        key: _profileKey,
                         child: ValueListenableBuilder<PlayerClassInfo>(
                           valueListenable: _lobbyGame.selectedClassNotifier,
                           builder: (context, hero, _) {
@@ -409,6 +458,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
 
                       // Góc trên phải: Bản đồ Màn chơi + Cốt truyện + Hướng dẫn + Cài đặt
                       RepaintBoundary(
+                        key: _topActionsKey,
                         child: _LobbyTopActions(
                           isCompact: isCompact,
                           onOpenStageMap: _openStageMapSelector,
@@ -438,6 +488,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
                         Positioned.fromRect(
                           rect: rect,
                           child: RepaintBoundary(
+                            key: _joystickKey,
                             child: VirtualJoystick(
                               size: rect.width,
                               knobRadius: rect.width * 22 / 124,
@@ -466,6 +517,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
                         : GameConstants.hudBottomMarginV + 4,
                   ),
                   child: RepaintBoundary(
+                    key: _interactKey,
                     child: ValueListenableBuilder<LobbyInteractionTarget>(
                       valueListenable: _lobbyGame.nearbyInteractionNotifier,
                       builder: (context, target, _) {
@@ -480,6 +532,28 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
                 ),
               ),
             ),
+
+            // 5. Hướng dẫn trực quan trong Sảnh (chỉ mũi tên & khoanh sáng từng tính năng)
+            if (_showGuidedTour)
+              _LobbyGuidedTourOverlay(
+                joystickKey: _joystickKey,
+                profileKey: _profileKey,
+                interactKey: _interactKey,
+                topActionsKey: _topActionsKey,
+                onFinish: _finishGuidedTour,
+              ),
+
+            // 6. Lớp lóa sáng trắng hiện dần vào Sảnh sau Cutscene mở đầu
+            if (widget.revealFromFlash)
+              IgnorePointer(
+                ignoring: _entryFlashOpacity < 0.05,
+                child: AnimatedOpacity(
+                  opacity: _entryFlashOpacity,
+                  duration: const Duration(milliseconds: 1100),
+                  curve: Curves.easeOutCubic,
+                  child: const ColoredBox(color: Colors.white),
+                ),
+              ),
           ],
         ),
       ),
@@ -1294,4 +1368,314 @@ class _LobbyInteractButtonState extends State<_LobbyInteractButton> {
       ),
     );
   }
+}
+
+/// Lớp hướng dẫn trực quan trong Sảnh: khoanh sáng đúng vùng nút/tính năng thật + mũi tên chỉ thẳng vào điểm dùng
+class _LobbyGuidedTourOverlay extends StatefulWidget {
+  final GlobalKey joystickKey;
+  final GlobalKey profileKey;
+  final GlobalKey interactKey;
+  final GlobalKey topActionsKey;
+  final VoidCallback onFinish;
+
+  const _LobbyGuidedTourOverlay({
+    required this.joystickKey,
+    required this.profileKey,
+    required this.interactKey,
+    required this.topActionsKey,
+    required this.onFinish,
+  });
+
+  @override
+  State<_LobbyGuidedTourOverlay> createState() =>
+      _LobbyGuidedTourOverlayState();
+}
+
+class _LobbyGuidedTourOverlayState extends State<_LobbyGuidedTourOverlay>
+    with SingleTickerProviderStateMixin {
+  int _step = 0;
+  late final AnimationController _pulseCtrl;
+
+  static const _steps = [
+    (
+      title: '1. Di chuyển tự do trong Sảnh HUIT',
+      body:
+          'Kéo cần điều khiển ở góc dưới-trái để đi lại trong sảnh trường. Bàn học, kệ sách và quầy hỗ trợ đều là vật cản thật.',
+      arrow: '↙ Kéo cần này để di chuyển',
+      alignment: Alignment(0.18, 0.25),
+    ),
+    (
+      title: '2. Hồ sơ & Kho trang bị nhân vật',
+      body:
+          'Chạm vào thẻ nhân vật ở góc trên-trái để xem chỉ số và mở Kho đồ: lắp Bút, Áo, Giày và các Đặc quyền Điểm Rèn Luyện.',
+      arrow: '↖ Chạm thẻ này để mở Kho đồ',
+      alignment: Alignment(0.18, -0.1),
+    ),
+    (
+      title: '3. Nút Tương tác thông minh',
+      body:
+          'Đi gần Đồng đội để đổi lớp sinh viên (IT / Thực Phẩm / Kinh Tế), đi tới Quầy Hỗ trợ SV bên phải để gặp NPC mua đồ, hoặc vào Cổng dịch chuyển phía trên!',
+      arrow: '↘ Nhấn nút này khi tới gần mục tiêu',
+      alignment: Alignment(-0.22, 0.2),
+    ),
+    (
+      title: '4. Bản đồ Màn chơi & Tiện ích',
+      body:
+          'Dùng cụm nút góc trên-phải để mở nhanh Màn chơi (1-1 → 1-4), xem Thành tựu, Xem lại cốt truyện hoặc vào Cài đặt chỉnh âm thanh & vị trí nút MOBA.',
+      arrow: '↗ Màn chơi • Thành tựu • Cốt truyện • Cài đặt',
+      alignment: Alignment(-0.18, 0.05),
+    ),
+    (
+      title: '5. Sẵn sàng chiến đấu & săn Boss!',
+      body:
+          'Vào trận vũ khí tự ngắm quái gần nhất. Giữ nút Bắn (tốn Chất Xám, hồi 1/s), bấm Lướt né đạn và Kỹ năng riêng. Mỗi 20 quái chọn 1/3 thẻ Buff; trụ đủ 2 phút để đấu Boss & mở Balo thưởng!',
+      arrow: '⚔ Bước vào Cổng dịch chuyển để bắt đầu',
+      alignment: Alignment.center,
+    ),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _pulseCtrl.dispose();
+    super.dispose();
+  }
+
+  GlobalKey? _keyForStep(int step) => switch (step) {
+    0 => widget.joystickKey,
+    1 => widget.profileKey,
+    2 => widget.interactKey,
+    3 => widget.topActionsKey,
+    _ => null,
+  };
+
+  Rect? _measureTargetRect() {
+    final key = _keyForStep(_step);
+    final ctx = key?.currentContext;
+    if (ctx == null) return null;
+    final box = ctx.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    final topLeft = box.localToGlobal(Offset.zero);
+    return (topLeft & box.size).inflate(6);
+  }
+
+  void _next() {
+    AudioSettingsService.instance.playUiClick();
+    if (_step + 1 < _steps.length) {
+      setState(() => _step++);
+    } else {
+      widget.onFinish();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final info = _steps[_step];
+    final targetRect = _measureTargetRect();
+    final isLast = _step + 1 >= _steps.length;
+
+    return Material(
+      key: const Key('lobby_guided_tour_overlay'),
+      color: Colors.transparent,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Lớp nền tối có đục lỗ spotlight + viền vàng nhấp nháy quanh đúng tính năng đang hướng dẫn
+          AnimatedBuilder(
+            animation: _pulseCtrl,
+            builder: (context, _) => CustomPaint(
+              painter: _TourSpotlightPainter(
+                targetRect: targetRect,
+                pulse: _pulseCtrl.value,
+              ),
+            ),
+          ),
+          // Khung giải thích gọn gàng + mũi tên chỉ hướng
+          SafeArea(
+            child: Align(
+              alignment: info.alignment,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 370),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                    decoration: GameConstants.hudPixelBoxDecoration(
+                      color: GameConstants.pixelInk.withValues(alpha: 0.96),
+                      borderColor: GameConstants.pixelGold,
+                      borderWidth: 2.2,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: GameConstants.pixelCyan.withValues(
+                              alpha: 0.16,
+                            ),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                              color: GameConstants.pixelCyan,
+                              width: 1,
+                            ),
+                          ),
+                          child: Text(
+                            info.arrow,
+                            style: GameConstants.hudTextStyle(
+                              fontSize: 10.5,
+                              color: GameConstants.pixelCyan,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          info.title,
+                          style: GameConstants.hudTextStyle(
+                            fontSize: 14,
+                            color: GameConstants.pixelGold,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          info.body,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            height: 1.38,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            // Chấm tiến độ 5 bước
+                            for (int i = 0; i < _steps.length; i++)
+                              Container(
+                                width: i == _step ? 16 : 6,
+                                height: 6,
+                                margin: const EdgeInsets.only(right: 4),
+                                decoration: BoxDecoration(
+                                  color: i == _step
+                                      ? GameConstants.pixelGold
+                                      : Colors.white24,
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                              ),
+                            const Spacer(),
+                            TextButton(
+                              key: const Key('lobby_tour_skip_button'),
+                              onPressed: () {
+                                AudioSettingsService.instance.playUiClick();
+                                widget.onFinish();
+                              },
+                              child: const Text(
+                                'Bỏ qua',
+                                style: TextStyle(
+                                  color: Colors.white60,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            FilledButton(
+                              key: const Key('lobby_tour_next_button'),
+                              onPressed: _next,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: GameConstants.pixelGold,
+                                foregroundColor: GameConstants.pixelInk,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 8,
+                                ),
+                              ),
+                              child: Text(
+                                isLast ? 'Bắt đầu!' : 'Tiếp theo',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TourSpotlightPainter extends CustomPainter {
+  final Rect? targetRect;
+  final double pulse;
+
+  _TourSpotlightPainter({required this.targetRect, required this.pulse});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final full = Path()..addRect(Offset.zero & size);
+    if (targetRect != null) {
+      final hole = RRect.fromRectAndRadius(
+        targetRect!,
+        const Radius.circular(12),
+      );
+      full
+        ..addRRect(hole)
+        ..fillType = PathFillType.evenOdd;
+      canvas.drawPath(
+        full,
+        Paint()..color = Colors.black.withValues(alpha: 0.62),
+      );
+      // Viền vàng phát sáng nhấp nháy quanh vùng tính năng thật
+      final glowRect = targetRect!.inflate(2.5 + pulse * 3.5);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(glowRect, const Radius.circular(14)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.6
+          ..color = GameConstants.pixelGold.withValues(
+            alpha: 0.55 + pulse * 0.45,
+          ),
+      );
+      canvas.drawRRect(
+        hole,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2
+          ..color = GameConstants.pixelCyan,
+      );
+    } else {
+      canvas.drawPath(
+        full,
+        Paint()..color = Colors.black.withValues(alpha: 0.62),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TourSpotlightPainter old) =>
+      old.targetRect != targetRect || old.pulse != pulse;
 }

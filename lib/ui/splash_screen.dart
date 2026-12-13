@@ -13,7 +13,6 @@ import '../services/stage_progress_service.dart';
 import 'cutscene_screen.dart';
 import 'main_menu_screen.dart';
 import 'widgets/audio_settings_dialog.dart';
-import 'widgets/game_help_dialog.dart';
 import 'widgets/navigation_dialog.dart';
 
 /// Startup loads real resources before revealing the HUIT home screen.
@@ -124,8 +123,6 @@ class _SplashScreenState extends State<SplashScreen> {
       return;
     }
     _navigated = true;
-    await GameHelpDialog.showOnFirstPlay(context);
-    if (!mounted) return;
     AudioSettingsService.instance.playUiClick();
     AudioSettingsService.instance.ensureBgmPlaying();
     final seenIntro = await CutsceneScreen.hasSeenIntro();
@@ -139,10 +136,9 @@ class _SplashScreenState extends State<SplashScreen> {
                 onCompleted: () {
                   Navigator.of(routeContext).pushReplacement(
                     PageRouteBuilder(
-                      pageBuilder: (_, _, _) => const MainMenuScreen(),
-                      transitionsBuilder: (_, animation, _, child) =>
-                          FadeTransition(opacity: animation, child: child),
-                      transitionDuration: const Duration(milliseconds: 300),
+                      pageBuilder: (_, _, _) =>
+                          const MainMenuScreen(revealFromFlash: true),
+                      transitionDuration: Duration.zero,
                     ),
                   );
                 },

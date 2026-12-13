@@ -88,6 +88,8 @@ class CombatFieldLayer extends PositionComponent
   final _vfxSize = Vector2.zero();
   double _orbitPhase = 0, _orbitTick = 0;
   double _lightningTimer = 0.8;
+  final List<(double x, double y)> _pendingNovas = [];
+  bool _drainingNovas = false;
   int get activeCount => _fields.where((f) => f.active).length;
   int get warningCount =>
       _fields.where((f) => f.active && f.warning > 0).length;
@@ -348,16 +350,17 @@ class CombatFieldLayer extends PositionComponent
     double damage, {
     bool slow = false,
   }) {
-    final enemies = game.enemies;
-    for (var i = enemies.length - 1; i >= 0; i--) {
-      final e = enemies[i];
+    // Sao chép danh sách quái trước khi gây sát thương để tránh RangeError / ConcurrentModificationError
+    // khi quái chết và bị unregisterEnemy hoặc kích hoạt nổ lan dây chuyền.
+    final snapshot = List.of(game.enemies);
+    for (final e in snapshot) {
       if (!e.isMounted || e.isDead || e.isVanishing) continue;
       final dx = e.position.x - x, dy = e.position.y - y;
       final r = radius + e.size.x * 0.4;
       if (dx * dx + dy * dy > r * r) continue;
       _push.setValues(dx, dy);
       e.takeDamage(damage, _push, knockbackDistance: 2);
-      if (slow) e.slowFor(0.7);
+      if (slow && !e.isDead) e.slowFor(0.7);
     }
     final b = game.boss;
     if (b != null && !b.isDead) {
@@ -538,8 +541,10 @@ class CombatFieldLayer extends PositionComponent
       final cx = item.$3;
       final cy = item.$4;
       if (target == b) {
-        b!.takeDamage(chainDamage);
+        if (b == null || b.isDead || !b.isMounted) continue;
+        b.takeDamage(chainDamage);
       } else {
+        if (target.isDead || target.isVanishing || !target.isMounted) continue;
         _push.setValues(cx - tx, cy - ty);
         target.takeDamage(chainDamage, _push, knockbackDistance: 2.0);
       }
@@ -548,13 +553,45 @@ class CombatFieldLayer extends PositionComponent
     }
   }
 
-  /// Nổ bài tập nhóm: tạo vòng nổ lan gọn hơn (bán kính 62px) khi hạ gục quái (14 ST)
+  /// Hiệu ứng xuất hiện Boss hoành tráng: sét đánh lớn + vụ nổ triệu hồi + 4 tia sét vòng ngoài
+  void spawnBossEntranceVfx(double x, double y) {
+    _spawnSpriteVfx(x, y - 16, size: 175, duration: 0.48, isNova: false);
+    _spawnSpriteVfx(x, y, size: 168, duration: 0.44, isNova: true);
+    for (int i = 0; i < 4; i++) {
+      final a = i * (math.pi * 0.5) + math.pi * 0.25;
+      final ox = x + math.cos(a) * 68.0;
+      final oy = y + math.sin(a) * 68.0;
+      _spawnBolt(x, y - 40, ox, oy, isPrimary: true);
+      _spawnSpriteVfx(ox, oy - 10, size: 88, duration: 0.34, isNova: false);
+    }
+    AudioSettingsService.instance.playLightning();
+    AudioSettingsService.instance.playExplosion();
+  }
+
+  /// Nổ bài tập nhóm: xếp hàng xử lý tuần tự (không đệ quy) để tránh RangeError khi nổ dây chuyền
   void triggerNovaBurst(double x, double y) {
     final p = game.player;
     if (p == null || !p.hasUpgrade(RunUpgrade.novaBurst)) return;
-    _damageCircle(x, y, 62.0, 14.0 * p.damageMultiplier);
-    _spawnSpriteVfx(x, y, size: 112, duration: 0.34, isNova: true);
-    AudioSettingsService.instance.playExplosion();
+    if (_pendingNovas.length < 16) {
+      _pendingNovas.add((x, y));
+    }
+    if (_drainingNovas) return;
+    _drainingNovas = true;
+    try {
+      var processed = 0;
+      while (_pendingNovas.isNotEmpty && processed < 16) {
+        final next = _pendingNovas.removeAt(0);
+        processed++;
+        final curPlayer = game.player;
+        if (curPlayer == null || game.isGameOver || game.isVictory) break;
+        _damageCircle(next.$1, next.$2, 62.0, 14.0 * curPlayer.damageMultiplier);
+        _spawnSpriteVfx(next.$1, next.$2, size: 112, duration: 0.34, isNova: true);
+        AudioSettingsService.instance.playExplosion();
+      }
+    } finally {
+      _pendingNovas.clear();
+      _drainingNovas = false;
+    }
   }
 
   @override
@@ -579,6 +616,59 @@ class CombatFieldLayer extends PositionComponent
         if (f.warning > 0) continue;
         f.fill.color = GameConstants.hudDangerColor.withValues(alpha: 0.3);
         f.stroke.strokeWidth = f.kind == _FieldKind.shockwave ? 6 : 3;
+        // Khi vùng cảnh báo kỹ năng Boss vừa kích nổ -> bật hiệu ứng sprite-sheet AI sét/nổ cực lực!
+        switch (f.kind) {
+          case _FieldKind.blast:
+            _spawnSpriteVfx(
+              f.x,
+              f.y,
+              size: math.max(118.0, f.radius * 2.3),
+              duration: 0.36,
+              isNova: true,
+            );
+            AudioSettingsService.instance.playExplosion();
+            game.triggerScreenShake(intensity: 5.5, duration: 0.16);
+            break;
+          case _FieldKind.shockwave:
+            _spawnSpriteVfx(f.x, f.y, size: 195.0, duration: 0.44, isNova: true);
+            for (int k = 0; k < 4; k++) {
+              final a = k * (math.pi * 0.5);
+              _spawnSpriteVfx(
+                f.x + math.cos(a) * 86.0,
+                f.y + math.sin(a) * 86.0 - 10.0,
+                size: 105.0,
+                duration: 0.36,
+                isNova: false,
+              );
+            }
+            AudioSettingsService.instance.playExplosion();
+            AudioSettingsService.instance.playLightning();
+            game.triggerScreenShake(intensity: 8.5, duration: 0.24);
+            break;
+          case _FieldKind.fire:
+            _spawnSpriteVfx(f.x, f.y, size: 118.0, duration: 0.36, isNova: true);
+            AudioSettingsService.instance.playExplosion();
+            break;
+          case _FieldKind.lane:
+            _spawnBolt(f.x, f.y, f.endX, f.endY, isPrimary: true);
+            for (int k = 1; k <= 4; k++) {
+              final frac = k / 4.0;
+              final lx = f.x + (f.endX - f.x) * frac;
+              final ly = f.y + (f.endY - f.y) * frac;
+              _spawnSpriteVfx(
+                lx,
+                ly - 10.0,
+                size: 92.0,
+                duration: 0.32,
+                isNova: false,
+              );
+            }
+            AudioSettingsService.instance.playLightning();
+            game.triggerScreenShake(intensity: 5.0, duration: 0.15);
+            break;
+          default:
+            break;
+        }
       }
       final oldLife = f.life;
       f.life -= step;

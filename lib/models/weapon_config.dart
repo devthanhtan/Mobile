@@ -417,8 +417,8 @@ class LaptopLaserWeaponStrategy extends WeaponStrategy {
     final aby = endY - startY;
     final abLenSq = abx * abx + aby * aby;
 
-    // Xuyên MỌI quái trên đường thẳng (chỉ duyệt danh sách game.enemies đã cache)
-    final enemies = game.enemies;
+    // Xuyên MỌI quái trên đường thẳng (dùng snapshot tránh RangeError khi nổ dây chuyền)
+    final enemies = List.of(game.enemies);
     for (int i = enemies.length - 1; i >= 0; i--) {
       final enemy = enemies[i];
       if (!enemy.isMounted || enemy.isDead || enemy.isVanishing) {
@@ -601,8 +601,8 @@ class TextbookMeleeWeaponStrategy extends WeaponStrategy {
       secondaryColor: config.secondaryColor,
     );
 
-    // Kiểm tra quái nằm trong hình quạt cận chiến (chỉ duyệt game.enemies đã cache)
-    final enemies = game.enemies;
+    // Kiểm tra quái nằm trong hình quạt cận chiến (dùng snapshot tránh RangeError khi nổ dây chuyền)
+    final enemies = List.of(game.enemies);
     for (int i = enemies.length - 1; i >= 0; i--) {
       final enemy = enemies[i];
       if (!enemy.isMounted || enemy.isDead || enemy.isVanishing) {

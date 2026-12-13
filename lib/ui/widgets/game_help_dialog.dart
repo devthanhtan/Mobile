@@ -8,6 +8,22 @@ class GameHelpDialog extends StatefulWidget {
   static const seenKey = 'huit_game_help_completed_v1';
   const GameHelpDialog({super.key});
 
+  static Future<bool> shouldShowFirstRun() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(seenKey) != true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> markSeen() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(seenKey, true);
+    } catch (_) {}
+  }
+
   static Future<void> showOnFirstPlay(BuildContext context) async {
     SharedPreferences? prefs;
     try {

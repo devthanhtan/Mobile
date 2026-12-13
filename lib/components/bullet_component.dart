@@ -265,7 +265,8 @@ class BulletComponent extends PositionComponent
         isBubble: true,
       );
       const splashRadiusSq = 42.0 * 42.0;
-      for (final e in game.enemies) {
+      final splashSnapshot = List<EnemyComponent>.of(game.enemies);
+      for (final e in splashSnapshot) {
         if (e == hitEnemy || e.isDead || e.isVanishing || !e.isMounted) {
           continue;
         }
@@ -600,9 +601,9 @@ class BulletComponent extends PositionComponent
     final aby = by - ay;
     final abLenSq = abx * abx + aby * aby;
 
-    final enemies = game.enemies;
-    for (int i = enemies.length - 1; i >= 0; i--) {
-      final enemy = enemies[i];
+    final snapshot = List<EnemyComponent>.of(game.enemies);
+    for (int i = snapshot.length - 1; i >= 0; i--) {
+      final enemy = snapshot[i];
       if (enemy.isDead ||
           enemy.isVanishing ||
           !enemy.isMounted ||
