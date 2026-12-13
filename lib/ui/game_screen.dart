@@ -1949,7 +1949,8 @@ class _BossDialogueOverlayState extends State<_BossDialogueOverlay>
   Timer? _typingTimer;
   late final AnimationController _arrowController;
 
-  List<BossDialogueLine> get _lines => widget.stage.bossDialogues;
+  List<BossDialogueLine> get _lines =>
+      widget.stage.dialoguesFor(widget.playerClass.type);
   BossDialogueLine get _current => _lines[_index];
   bool get _isLineComplete => _visibleChars >= _current.text.length;
 

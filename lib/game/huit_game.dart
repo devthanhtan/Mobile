@@ -1133,7 +1133,7 @@ class HuitDeadlineGame extends FlameGame
     _bossPostDialogueHoldTimer = 0.0;
     _pendingBossDialogue =
         enableBossDialogue &&
-        selectedStage.bossDialogues.isNotEmpty &&
+        selectedStage.dialoguesFor(selectedClass.type).isNotEmpty &&
         !isGameOver &&
         !isVictory;
   }
