@@ -261,6 +261,7 @@ abstract class WeaponStrategy {
       final dx = math.cos(angle);
       final dy = math.sin(angle);
       final multiplier = isExtraSplit ? 0.5 : 1.0;
+      final evoDamageBonus = (evolved && isBoba) ? 1.25 : 1.0;
       game.spawnBullet(
         x: x,
         y: y,
@@ -268,22 +269,24 @@ abstract class WeaponStrategy {
         dirY: dy,
         collisionStartX: player.position.x,
         collisionStartY: player.position.y,
-        damage: config.damage * player.damageMultiplier * multiplier,
+        damage:
+            config.damage *
+            player.damageMultiplier *
+            multiplier *
+            evoDamageBonus,
         speed: config.speed,
         color: evolved ? evolution.color : config.bulletColor,
         secondaryColor: config.secondaryColor,
         maxDistance: GameConstants.bulletMaxDistance * rangeScale,
         isEnemyBullet: false,
-        bulletRadius: bulletRadius,
+        bulletRadius: bulletRadius + (evolved && isBoba ? 2.0 : 0.0),
         visualStyle: config.bulletVisualStyle,
         remainingBounces:
             bounce + (evolved && isUsb && !isExtraSplit ? 1 : 0),
         remainingPierces: !isExtraSplit ? basePierce : 0,
         slowOnHit: isBoba,
         seekOnBounce: isUsb,
-        healOnHit: !isExtraSplit
-            ? config.healOnHit * (evolved && isBoba ? 0.75 : 1.0)
-            : 0,
+        healOnHit: !isExtraSplit ? config.healOnHit : 0,
         bubbleOnHit: config.hitBubbleEffect,
         knockback: config.knockback * (isExtraSplit ? 0.65 : 1.0),
       );

@@ -185,7 +185,10 @@ class ArenaMechanics extends PositionComponent
   @override
   void update(double dt) {
     super.update(dt);
-    if (game.isGameOver || game.isVictory || game.isAwaitingReturnPortal) {
+    if (game.isGameOver ||
+        game.isVictory ||
+        game.isAwaitingReturnPortal ||
+        game.isBossCinematicActive) {
       return;
     }
     clock += dt;

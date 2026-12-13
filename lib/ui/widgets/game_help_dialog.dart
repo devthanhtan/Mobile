@@ -83,21 +83,20 @@ class _GameHelpDialogState extends State<GameHelpDialog> {
       icon: Icons.auto_awesome_rounded,
       tips: [
         'Hạ 20/40/60/80 quái để chọn 1 trong 3 thẻ. Tối đa 4 thẻ trong trận; thẻ chỉ nhận khi chơi, không mua ở cửa hàng.',
-        'Bút: Phân nhánh + Nảy. Laptop: Sát thương + Chất Xám. USB: Nảy + Tốc độ.',
-        'Trà sữa: Sách hộ vệ + Chất Xám. Giáo trình: Sách hộ vệ + Máu. Đủ cặp thẻ sẽ tiến hóa vũ khí của lớp đang chơi.',
+        'Bút Bi Thần Tốc: Phân nhánh + Nảy • Trà Sữa Trân Châu: Sách hộ vệ + Chất Xám • USB Phi Tiêu: Nảy + Tốc độ.',
+        'Đủ cặp thẻ sẽ tiến hóa vũ khí độc quyền của lớp sinh viên đang chơi.',
         'Đạn nảy giảm sát thương mỗi lần bật. Tia phụ không hút máu; trà sữa hồi máu có giới hạn.',
         'Nút cúp trong sảnh có thành tựu và bộ sưu tập. Hoàn thành đủ cả bốn màn để mở thử thách.',
       ],
     ),
     (
-      title: 'Sinh tồn và lưu trận',
+      title: 'Sinh tồn và hoàn thành màn',
       icon: Icons.emoji_events_rounded,
       tips: [
         'Bàn và kệ chặn người/đạn. Laser vàng cảnh báo trước khi gây sát thương; sàn ướt làm trượt chân. Quái bay vượt vật cản.',
-        'Sự kiện có mục tiêu và thời hạn. Có thể bỏ qua; nhận thử thách sẽ tăng áp lực, không phải buff miễn phí.',
         'Mì hồi máu; cà phê hồi Chất Xám, tăng tốc trong 6 giây; khiên đỡ đòn. Đồ chưa nhặt sẽ mất sau một thời gian.',
         'Trận thường sinh tồn 2 phút rồi gặp boss. Hạ boss, mở Balo Lớn, nhặt thưởng và qua cổng về sảnh để hoàn thành màn.',
-        'Tạm dừng hoặc rời game sẽ lưu thế trận. Tiếp tục giữ máu, thời gian, quái, đồ rơi và hiệu ứng còn lại. Thắng hoặc thua kết thúc lượt.',
+        'Thoát trận giữa chừng coi như bỏ cuộc; xu và điểm rèn luyện đã nhặt vẫn được cộng lại khi kết thúc lượt (trừ chế độ Test Buff).',
       ],
     ),
   ];

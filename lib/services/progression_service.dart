@@ -154,6 +154,7 @@ class ProgressionService extends ChangeNotifier {
   );
 
   Future<bool> buyTrainingPerk(TrainingPerk perk) => _serial(() async {
+    lastError = null;
     if (hasTrainingPerk(perk) || trainingPoints < perk.trainingCost) {
       return false;
     }
@@ -167,6 +168,7 @@ class ProgressionService extends ChangeNotifier {
   });
 
   Future<bool> buyOrUpgrade(Equipment item) => _serial(() async {
+    lastError = null;
     final owned = level(item);
     final cost = owned == 0 ? item.price : item.costAt(owned);
     if (owned >= Equipment.maxLevel || coins < cost) return false;
@@ -179,11 +181,13 @@ class ProgressionService extends ChangeNotifier {
     Equipment item, {
     PlayerClassType hero = PlayerClassType.it,
   }) => _serial(() async {
+    lastError = null;
     if (level(item) == 0) return false;
     final owner = equipmentOwner(item);
     if (owner != null && owner != hero) {
       lastError =
           'Tháo ${item.title} ở nhân vật ${PlayerClassInfo.getByType(owner).name} trước.';
+      notifyListeners();
       return false;
     }
     final owners = Map<String, dynamic>.from(
@@ -200,11 +204,13 @@ class ProgressionService extends ChangeNotifier {
     TrainingPerk perk,
     PlayerClassType hero,
   ) => _serial(() async {
+    lastError = null;
     if (!hasTrainingPerk(perk)) return false;
     final owner = perkOwner(perk);
     if (owner != null && owner != hero) {
       lastError =
           'Vật phẩm đang ở ${PlayerClassInfo.getByType(owner).name}. Hãy tháo trước.';
+      notifyListeners();
       return false;
     }
     final owners = Map<String, dynamic>.from(_data['perkOwners'] as Map? ?? {});

@@ -283,15 +283,19 @@ class _AdventureDialogState extends State<AdventureDialog>
 
   Widget collection() {
     final service = AdventureService.instance;
+    final active = WeaponEvolution.activeEvolutions;
+    final discoveredCount = active
+        .where((e) => service.discoveries.contains(e.name))
+        .length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         text(
-          '${service.discoveries.length} / 5 tiến hóa đã khám phá',
+          '$discoveredCount / ${active.length} tiến hóa đã khám phá',
           color: GameConstants.pixelCyan,
         ),
         const SizedBox(height: 8),
-        for (final e in WeaponEvolution.values)
+        for (final e in active)
           panel(
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,

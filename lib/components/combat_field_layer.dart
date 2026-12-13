@@ -604,8 +604,10 @@ class CombatFieldLayer extends PositionComponent
       return;
     }
     final p = game.player!;
-    _updateOrbit(dt);
-    _updateLabLightning(dt);
+    if (!game.isBossCinematicActive) {
+      _updateOrbit(dt);
+      _updateLabLightning(dt);
+    }
     for (var i = 0; i < capacity; i++) {
       final f = _fields[i];
       if (!f.active) continue;

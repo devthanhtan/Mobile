@@ -214,7 +214,6 @@ class PlayerComponent extends PositionComponent
       currentBrainpower = maxBrainpower;
     }
     game.dashCooldownTotalNotifier.value = dashCooldownTotal;
-    currentBrainpower = maxBrainpower;
     _syncHud();
     game.session.onUpgradeChanged();
     return true;
@@ -718,7 +717,8 @@ class PlayerComponent extends PositionComponent
         hasClassShield ||
         game.isGameOver ||
         game.isVictory ||
-        game.isChoosingDecision) {
+        game.isChoosingDecision ||
+        game.isBossCinematicActive) {
       return;
     }
 
@@ -1329,11 +1329,12 @@ class PlayerComponent extends PositionComponent
 
     final boss = game.boss;
     if (boss != null && boss.isMounted && !boss.isDead) {
-      final dx = boss.position.x - px;
-      final dy = boss.position.y - py;
+      final target = boss.aimTarget;
+      final dx = target.x - px;
+      final dy = target.y - py;
       final dSq = dx * dx + dy * dy;
       if (dSq < bestDistSq &&
-          !game.arena.blocksShot(px, py, boss.aimTarget.x, boss.aimTarget.y)) {
+          !game.arena.blocksShot(px, py, target.x, target.y)) {
         bestEnemy = null;
         bestBoss = boss;
       }

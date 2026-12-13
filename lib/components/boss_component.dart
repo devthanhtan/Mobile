@@ -46,6 +46,7 @@ class BossComponent extends PositionComponent
   int _attackCycleIndex = 0;
   final Vector2 _chargeDir = Vector2(1, 0);
   bool isDead = false;
+  double _deathTimer = 0.0;
   final _conduits = [_Conduit(), _Conduit()];
   final _aimTarget = Vector2.zero();
   double _exposedLeft = 0;
@@ -290,6 +291,7 @@ class BossComponent extends PositionComponent
 
     if (hp <= 0) {
       isDead = true;
+      _deathTimer = 0.55;
       game.bossHintNotifier.value = '';
       _setAnimKey(_BossAnimKey.death);
       game.spawnHitParticles(
@@ -302,7 +304,6 @@ class BossComponent extends PositionComponent
         life: 0.38,
       );
       game.onBossDefeated(position.clone());
-      removeFromParent();
     }
   }
 
@@ -363,6 +364,7 @@ class BossComponent extends PositionComponent
         _nodeHp,
       );
     }
+    if (isDead) return;
     if (_state == _BossState.radialTelegraph) {
       if (stage.mechanic == BossMechanic.finalVerdict && _pattern == 0) {
         canvas.drawArc(
@@ -398,7 +400,16 @@ class BossComponent extends PositionComponent
   void update(double dt) {
     final oldX = position.x, oldY = position.y;
     super.update(dt);
-    if (game.isGameOver || game.isVictory || isDead) {
+    if (isDead) {
+      _deathTimer -= dt;
+      final fade = (_deathTimer / 0.55).clamp(0.0, 1.0);
+      scale.setValues(0.72 + 0.28 * fade, 0.72 + 0.28 * fade);
+      if (_deathTimer <= 0) {
+        removeFromParent();
+      }
+      return;
+    }
+    if (game.isGameOver || game.isVictory) {
       return;
     }
 
@@ -678,7 +689,9 @@ class BossComponent extends PositionComponent
     double damage,
     double padding,
   ) {
-    if (isDead || _state == _BossState.intro) return false;
+    if (isDead || _state == _BossState.intro || game.isBossCinematicActive) {
+      return false;
+    }
     bool hit = false;
     for (var i = 0; i < 2; i++) {
       final n = _conduits[i];
@@ -700,7 +713,9 @@ class BossComponent extends PositionComponent
   }
 
   bool hitConduitsInCircle(double x, double y, double radius, double damage) {
-    if (isDead || _state == _BossState.intro) return false;
+    if (isDead || _state == _BossState.intro || game.isBossCinematicActive) {
+      return false;
+    }
     bool hit = false;
     for (var i = 0; i < 2; i++) {
       final n = _conduits[i];
@@ -722,7 +737,9 @@ class BossComponent extends PositionComponent
     double minCos,
     double damage,
   ) {
-    if (isDead || _state == _BossState.intro) return;
+    if (isDead || _state == _BossState.intro || game.isBossCinematicActive) {
+      return;
+    }
     for (var i = 0; i < 2; i++) {
       final n = _conduits[i];
       final dx = n.x - x, dy = n.y - y, d = dx * dx + dy * dy;

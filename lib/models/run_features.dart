@@ -60,7 +60,7 @@ enum WeaponEvolution {
     RunUpgrade.orbit,
     RunUpgrade.brainpower,
     'Trà sữa băng giá',
-    'Làm chậm quái; hút máu giảm còn 1,5 HP',
+    'Tăng 25% sát thương, đạn trân châu lớn hơn và làm chậm mục tiêu',
     Color(0xFF80DEEA),
   ),
   vortex(
@@ -100,6 +100,9 @@ enum WeaponEvolution {
     this.description,
     this.color,
   );
+  /// Danh sách tiến hóa đang hoạt động cho 3 vũ khí chính của 3 ngành sinh viên
+  static const List<WeaponEvolution> activeEvolutions = [ink, frost, vortex];
+
   static WeaponEvolution forWeapon(WeaponKind kind) => switch (kind) {
     WeaponKind.pen => ink,
     WeaponKind.boba => frost,

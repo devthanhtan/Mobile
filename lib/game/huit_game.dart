@@ -64,11 +64,14 @@ class HuitDeadlineGame extends FlameGame
   String _runId = '${DateTime.now().microsecondsSinceEpoch}-${_runSequence++}';
 
   Future<bool> banking = Future.value(true);
-  Future<bool> bankCoins() => banking = progression.bankRun(
-    _runId,
-    coinCount,
-    trainingTotal: trainingPointsCount,
-  );
+  Future<bool> bankCoins() {
+    if (isSandbox) return banking = Future.value(true);
+    return banking = progression.bankRun(
+      _runId,
+      coinCount,
+      trainingTotal: trainingPointsCount,
+    );
+  }
   final math.Random _rng = math.Random();
 
   int score = 0;
@@ -1524,6 +1527,7 @@ class HuitDeadlineGame extends FlameGame
   }
 
   Future<void> checkAndSaveHighScore() async {
+    if (isSandbox) return;
     if (score > highScore) {
       highScore = score;
       try {
@@ -1576,6 +1580,7 @@ class HuitDeadlineGame extends FlameGame
       penLevel: _loadout.penLevel,
       armorLevel: _loadout.armorLevel,
       bootsLevel: _loadout.bootsLevel,
+      trainingPerks: _loadout.trainingPerks,
     );
     _isResettingOrDisposing = true;
     _simulationAccumulator = 0;
@@ -1648,6 +1653,7 @@ class HuitDeadlineGame extends FlameGame
     world.removeAll(world.children.toList());
     _isResettingOrDisposing = false;
     _setupWorldEntities();
+    resumeEngine();
   }
 
   @override

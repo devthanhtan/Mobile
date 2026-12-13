@@ -88,14 +88,15 @@ class _GameScreenState extends State<GameScreen> {
         showReturnToLobby: true,
         beforeNavigation: _persistForNavigation,
       );
+      _dialogOpen = false;
+      if (mounted && action == SettingsAction.lobby) {
+        await _returnToLobby(confirm: false);
+      }
     } finally {
       _dialogOpen = false;
-      if (mounted && action == null) {
+      if (mounted) {
         _game.removePauseReason('settings');
       }
-    }
-    if (mounted && action == SettingsAction.lobby) {
-      await _returnToLobby(confirm: false);
     }
   }
 
@@ -915,6 +916,28 @@ class _GameScreenState extends State<GameScreen> {
                 builder: (context, _) {
                   final pickedCount =
                       _game.runUpgradesNotifier.value.length;
+                  if (_game.isSandbox) {
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.science_rounded,
+                          color: GameConstants.pixelEmerald,
+                          size: 11,
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          'TEST BUFF: $pickedCount/${RunUpgrade.values.length}',
+                          style: GameConstants.hudTextStyle(
+                            fontSize: 9.5,
+                            color: GameConstants.pixelEmerald,
+                            fontWeight: FontWeight.w800,
+                            tabularNumbers: true,
+                          ),
+                        ),
+                      ],
+                    );
+                  }
                   final maxUpgrades = HuitDeadlineGame.maxRunUpgrades;
                   if (pickedCount >= maxUpgrades) {
                     return Row(
@@ -1751,7 +1774,7 @@ class _GameScreenState extends State<GameScreen> {
                   ),
                 ],
               ),
-              if (_game.trainingPointsCount > 0) ...[
+              if (!_game.isSandbox && _game.trainingPointsCount > 0) ...[
                 const SizedBox(height: 8),
                 Text(
                   '+${_game.trainingPointsCount} Điểm Rèn Luyện',
@@ -1777,7 +1800,20 @@ class _GameScreenState extends State<GameScreen> {
               const SizedBox(height: 14),
             ],
             if (isWin || isLose)
-              FutureBuilder<bool>(
+              if (_game.isSandbox)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    'Chế độ Test Buff • Không lưu xu, ĐRL hay thành tựu',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: GameConstants.pixelCyan,
+                      fontSize: 12,
+                    ),
+                  ),
+                )
+              else
+                FutureBuilder<bool>(
                 future: _game.banking,
                 builder: (context, saved) => Padding(
                   padding: const EdgeInsets.only(bottom: 10),

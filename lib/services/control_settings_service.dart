@@ -116,10 +116,12 @@ class ControlSettingsService extends ChangeNotifier {
     final side = (id.baseSize * (saved?.scale ?? 1))
         .clamp(48.0, math.max(48.0, math.min(area.width, area.height)))
         .toDouble();
+    final freeW = math.max(0.0, area.width - side);
+    final freeH = math.max(0.0, area.height - side);
     if (saved != null) {
       return Rect.fromLTWH(
-        area.left + saved.x.clamp(0, 1) * (area.width - side),
-        area.top + saved.y.clamp(0, 1) * (area.height - side),
+        area.left + saved.x.clamp(0, 1) * freeW,
+        area.top + saved.y.clamp(0, 1) * freeH,
         side,
         side,
       );
@@ -132,8 +134,8 @@ class ControlSettingsService extends ChangeNotifier {
       TouchControl.skill => (size.width - 178, 118.0),
     };
     return Rect.fromLTWH(
-      left.clamp(area.left, area.right - side),
-      (size.height - bottom - side).clamp(area.top, area.bottom - side),
+      left.clamp(area.left, area.left + freeW),
+      (size.height - bottom - side).clamp(area.top, area.top + freeH),
       side,
       side,
     );

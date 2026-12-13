@@ -62,19 +62,36 @@ class RunSession {
     final p = game.player;
     if (p == null) return;
     final newly = <WeaponEvolution>[];
+    bool changed = false;
+
+    // Kiểm tra và gỡ tiến hóa nếu 1 trong 2 thẻ bị tắt (ví dụ trong chế độ Test Buff)
+    final beforeCount = _found.length;
+    _found.removeWhere(
+      (e) =>
+          e.weapon != p.classInfo.primaryWeapon.kind ||
+          !p.hasUpgrade(e.first) ||
+          !p.hasUpgrade(e.second),
+    );
+    if (_found.length != beforeCount) {
+      changed = true;
+    }
+
     for (final e in WeaponEvolution.values) {
       if (e.weapon != p.classInfo.primaryWeapon.kind) {
         continue;
       }
       if (p.hasUpgrade(e.first) && p.hasUpgrade(e.second) && _found.add(e)) {
         newly.add(e);
-        if (!restoring) unawaited(service.discover(e));
+        changed = true;
+        if (!restoring && !game.isSandbox) {
+          unawaited(service.discover(e));
+        }
       }
     }
-    if (newly.isNotEmpty) {
+    if (changed) {
       evolutions.value = List.unmodifiable(_found);
       p.refreshEvolutionLook();
-      if (!restoring) {
+      if (newly.isNotEmpty && !restoring) {
         say('TIẾN HÓA • ${newly.map((e) => e.title).join(' • ')}');
       }
     }
@@ -317,6 +334,7 @@ class RunSession {
     eventOffer.value = null;
     activeEvent = null;
     status.value = '';
+    if (game.isSandbox) return Future.value(true);
     return service.finish(
       runId: game.runId,
       hero: game.selectedClass.type,
